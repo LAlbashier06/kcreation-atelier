@@ -1,7 +1,8 @@
-import unittest, tempfile, sqlite3
+import unittest, tempfile, sqlite3, json, threading, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import timedelta
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 import studio
 
@@ -81,4 +82,124 @@ class CalendarTest(unittest.TestCase):
         self.assertEqual(row['name'], 'Legacy demo')
         self.assertEqual(row['estimated_end'], day+'T10:00')
         self.assertEqual(row['guests'], 1)
+
+    def test_optional_event_date(self):
+        req_id = self.request(event='')
+        row = studio.owner_records()['rentals'][0]
+        self.assertEqual(row['id'], req_id)
+        self.assertEqual(row['event'], '')
+        studio.confirm(req_id, dict(start=row['start'], end=row['end'], event=''))
+        self.assertEqual(studio.owner_records()['rentals'][0]['confirmed'], 1)
+        with self.assertRaises(ValueError):
+            self.request(event='not-a-date')
+
+    def test_old_rentals_are_preserved(self):
+        day = self.day.isoformat()
+        end = (self.day+timedelta(days=2)).isoformat()
+        with closing(sqlite3.connect(studio.DB)) as db, db:
+            db.execute('CREATE TABLE requests (id INTEGER PRIMARY KEY,item TEXT,size TEXT,start TEXT,end TEXT,event TEXT,name TEXT,contact TEXT,message TEXT,confirmed INTEGER DEFAULT 0)')
+            db.execute('INSERT INTO requests VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, 1)',
+                       ('classic1', 'M', day, end, day, 'Legacy rental', 'demo@example.invalid', 'Existing note'))
+        row = studio.owner_records()['rentals'][0]
+        self.assertEqual(row['name'], 'Legacy rental')
+        self.assertEqual(row['message'], 'Existing note')
+        self.assertEqual(row['down_payment_status'], 'unverified')
+        self.assertEqual(row['deposit_status'], 'unverified')
+        self.assertEqual(row['handed_over'], 1)
+        self.assertIsNone(row['rental_price'])
+
+    def test_customer_request_never_auto_confirms_payment(self):
+        req_id = self.request(down_payment_status='received', deposit_status='received', rental_price=2500, handed_over=1)
+        row = studio.owner_records()['rentals'][0]
+        self.assertEqual(row['id'], req_id)
+        self.assertEqual(row['confirmed'], 0)
+        self.assertEqual(row['down_payment_status'], 'unverified')
+        self.assertEqual(row['deposit_status'], 'unverified')
+        self.assertIsNone(row['rental_price'])
+
+    def test_owner_payment_verification_and_handover(self):
+        day = lambda n: (self.day+timedelta(days=n)).isoformat()
+        booking_id = studio.save(dict(
+            item='modern6', size='M', start=day(0), event=day(1), end=day(4),
+            booked_on='2026-11-16', rental_price='2500',
+            down_payment_status='received', deposit_status='unverified', handed_over=0,
+            name='Sample Client', contact='sample@example.invalid',
+            message='Corset M, pants 32', source='Messenger'
+        ), owner=True)
+        row = studio.owner_records()['rentals'][0]
+        self.assertEqual(row['id'], booking_id)
+        self.assertEqual(row['booked_on'], '2026-11-16')
+        self.assertEqual(row['rental_price'], 2500)
+        self.assertEqual(row['down_payment_status'], 'received')
+        self.assertEqual(row['deposit_status'], 'unverified')
+        self.assertEqual(row['handed_over'], 0)
+        avail = studio.availability()
+        self.assertEqual(len(avail), 1)
+        self.assertEqual(avail[0]['handed_over'], 0)
+        studio.confirm(booking_id, dict(
+            start=day(0), event=day(1), end=day(4),
+            deposit_status='received', handed_over=1, rental_price=''
+        ))
+        updated = studio.owner_records()['rentals'][0]
+        self.assertEqual(updated['deposit_status'], 'received')
+        self.assertEqual(updated['handed_over'], 1)
+        self.assertIsNone(updated['rental_price'])
+        self.assertEqual(studio.availability()[0]['handed_over'], 1)
+
+    def test_http_rental_labels_and_qr_asset(self):
+        class QuietSite(studio.Site):
+            def log_message(self, *args): pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), QuietSite)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f'http://127.0.0.1:{server.server_port}'
+
+        with urllib.request.urlopen(base + '/assets/gcash-deposit-qr.png') as res:
+            self.assertEqual(res.status, 200)
+            self.assertEqual(res.headers.get_content_type(), 'image/png')
+            self.assertGreater(len(res.read()), 1000)
+
+        day = lambda n: (self.day+timedelta(days=n)).isoformat()
+        req = urllib.request.Request(
+            base + '/request',
+            data=json.dumps(dict(item='classic1', size='M', start=day(1), event=day(1), end=day(4),
+                                 name='Sample', contact='sample@example.invalid', message='')).encode(),
+            headers={'Content-Type': 'application/json', 'Origin': base},
+            method='POST',
+        )
+        with urllib.request.urlopen(req) as res:
+            self.assertEqual(res.status, 201)
+            body = json.loads(res.read())
+            self.assertEqual(body['status_label'], 'Rental Request Received')
+            self.assertIn('Rental Request Received', body['message'])
+            booking_id = body['id']
+
+        confirm_req = urllib.request.Request(
+            base + '/owner/bookings',
+            data=json.dumps(dict(kind='rental', action='confirm', id=booking_id,
+                                 start=day(1), event=day(1), end=day(4),
+                                 down_payment_status='received', deposit_status='received', handed_over=0)).encode(),
+            headers={'Content-Type': 'application/json', 'Origin': base, 'Authorization': 'Bearer ' + studio.OWNER_KEY},
+            method='POST',
+        )
+        with urllib.request.urlopen(confirm_req) as res:
+            self.assertEqual(res.status, 200)
+            body = json.loads(res.read())
+            self.assertIn('Booking Confirmed', body['message'])
+
+    def test_accessories_catalog_assets_and_booking(self):
+        acc_ids = [f'acc{i}' for i in range(1, 9)]
+        for acc_id in acc_ids:
+            self.assertIn(acc_id, studio.CATALOG)
+            self.assertEqual(studio.CATALOG[acc_id][2], 'Accessories')
+            self.assertEqual(studio.CATALOG[acc_id][3], 'One size')
+            for suffix in ('.webp', '-form.webp', '-reverse.webp'):
+                self.assertTrue((studio.ROOT / 'assets' / f'{acc_id}{suffix}').is_file(), f'Missing {acc_id}{suffix}')
+        booking_id = self.request(item='acc5', size='One size', event='')
+        studio.confirm(booking_id)
+        self.assertEqual(studio.availability()[0]['item'], 'acc5')
+        studio.close_booking('rental', booking_id, 'return')
+        self.assertEqual(studio.availability(), [])
 if __name__=='__main__':unittest.main()

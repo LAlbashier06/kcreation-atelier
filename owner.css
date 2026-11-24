@@ -42,6 +42,7 @@ nav button[aria-pressed="true"] {border-bottom-color: #81612b; font-weight: bold
 .kind {font-weight: bold; color: #6f4f1f; letter-spacing: .055em; text-transform: uppercase}
 .when {font-weight: bold}
 .person, .contact, .note {color: #5e5545}
+.payment {font-size: .9rem; color: #3c3425; background: #f0e8d6; border-left: 3px solid #9f7c3c; padding: .35rem .6rem}
 .note {white-space: pre-wrap}
 dialog {width: min(605px, 94vw); max-height: 90vh; max-height: 90dvh; border: 1px solid var(--line); padding: clamp(1rem, 4vw, 2rem); background: #fbf8ef; color: var(--ink)}
 dialog::backdrop {background: #211e19af}
@@ -50,6 +51,10 @@ fieldset {padding: 0; border: 0; margin: 0 0 .7rem; min-width: 0; display: grid;
 label {display: grid; font-weight: bold; gap: .25rem; min-width: 0}
 input, select, textarea {display: block; width: 100%; min-width: 0; min-height: 44px; padding: .45rem; border: 1px solid #a99e85; background: #fffdf7}
 textarea {min-height: 64px; resize: vertical}
+.checkbox-row {display: flex; align-items: center; gap: .6rem; font-weight: bold; cursor: pointer}
+.checkbox-row input[type="checkbox"] {width: 20px; height: 20px; min-height: 20px; flex-shrink: 0; accent-color: var(--ink)}
+.balance-preview {margin: 0; padding: .45rem .65rem; background: #f3ecdc; border: 1px solid var(--line); font-size: .86rem; color: #3b3526}
+.editor-hint {margin: 0; font-size: .84rem; color: #5b5344}
 .date-grid {display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .6rem}
 #edit-status {color: #8a321e; margin-bottom: .8rem}
 @media (max-width: 530px) {

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <link rel="icon" href="/assets/seal.webp">
-  <link rel="stylesheet" href="/owner.css">
+  <link rel="stylesheet" href="/owner.css?v=rental-policy-1">
   <title>Studio desk · KCreation</title>
 </head>
 <body>
@@ -48,7 +48,25 @@
           <label>Pickup date<input name="start" type="date" required></label>
           <label>Return date<input name="end" type="date" required></label>
         </div>
-        <label>Event date<input name="event" type="date" required></label>
+        <div class="date-grid">
+          <label>Event date <small>(optional)</small><input name="event" type="date"></label>
+          <label>Booking date <small>(optional)</small><input name="booked_on" type="date"></label>
+        </div>
+        <label>Rental price in ₱ <small>(optional — leave blank if unknown)</small><input name="rental_price" type="number" min="1" max="1000000" step="1" placeholder="Price on request"></label>
+        <p id="owner-balance-preview" class="balance-preview"></p>
+        <div class="date-grid">
+          <label>Down payment (₱500)<select name="down_payment_status">
+            <option value="unverified">Not yet verified</option>
+            <option value="received">Verified received (₱500)</option>
+          </select></label>
+          <label>Refundable security deposit (₱1,000)<select name="deposit_status">
+            <option value="unverified">Not yet verified</option>
+            <option value="received">Verified received (₱1,000)</option>
+            <option value="returned">Returned to customer</option>
+          </select></label>
+        </div>
+        <label class="checkbox-row"><input type="checkbox" name="handed_over" value="1"><span>Items already handed over (mark as currently rented)</span></label>
+        <p class="editor-hint">Verify GCash or cash receipt before recording the ₱500 down payment or ₱1,000 refundable security deposit as received. Items are due within 3 calendar days after the event.</p>
       </fieldset>
       <fieldset id="makeup-fields">
         <label id="group-field">Number of people<input name="guests" type="number" min="1" max="99" value="1" required></label>
@@ -67,6 +85,7 @@
         <small class="kind"></small>
         <h3></h3>
         <p class="when"></p>
+        <p class="payment" hidden></p>
         <p class="person"></p>
         <p class="contact"></p>
         <p class="note" hidden></p>
@@ -74,6 +93,6 @@
       <div class="actions"></div>
     </article>
   </template>
-  <script type="module" src="/owner.js"></script>
+  <script type="module" src="/owner.js?v=rental-policy-2"></script>
 </body>
 </html>

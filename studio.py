@@ -11,9 +11,18 @@ MANILA = timezone(timedelta(hours=8))
 
 OWNER_KEY = secrets.token_urlsafe(32)
 SOURCES = ('Messenger', 'Facebook page', 'Text', 'In person', 'Phone', 'Other')
+DOWN_PAYMENT_STATES = ('unverified', 'received')
+DEPOSIT_STATES = ('unverified', 'received', 'returned')
 TABLES = {'rental': 'requests', 'makeup': 'appointments'}
 # shortcut: older appointments had only a start time, review their one-hour estimates in the owner calendar.
 MAKEUP_END = "COALESCE(until, strftime('%Y-%m-%dT%H:%M', slot, '+1 hour'))"
+
+
+def catalog_price(item_id):
+    entry = CATALOG.get(item_id)
+    if entry and len(entry) > 6 and isinstance(entry[6], int) and not isinstance(entry[6], bool) and entry[6] > 0:
+        return entry[6]
+    return None
 
 
 def connect():
@@ -25,7 +34,14 @@ def connect():
         db.execute('CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY,item TEXT,size TEXT,start TEXT,end TEXT,event TEXT,name TEXT,contact TEXT,message TEXT,confirmed INTEGER DEFAULT 0)')
         db.execute('CREATE TABLE IF NOT EXISTS appointments (id INTEGER PRIMARY KEY,slot TEXT,name TEXT,contact TEXT,message TEXT,confirmed INTEGER DEFAULT 0)')
         for table, additions in (
-            ('requests', {'source': "TEXT NOT NULL DEFAULT 'Website'"}),
+            ('requests', {
+                'source': "TEXT NOT NULL DEFAULT 'Website'",
+                'booked_on': 'TEXT',
+                'rental_price': 'INTEGER',
+                'down_payment_status': "TEXT NOT NULL DEFAULT 'unverified'",
+                'deposit_status': "TEXT NOT NULL DEFAULT 'unverified'",
+                'handed_over': 'INTEGER NOT NULL DEFAULT 1',
+            }),
             ('appointments', {'source': "TEXT NOT NULL DEFAULT 'Website'", 'until': 'TEXT',
                               'guests': 'INTEGER NOT NULL DEFAULT 1'}),
         ):
@@ -58,11 +74,24 @@ def source_for(payload, owner):
 
 
 def rental_dates(payload, *, allow_past=False):
-    fields_for_dates = fields(payload, dict(start=10,end=10,event=10))
-    start, event, end = (date.fromisoformat(fields_for_dates[k]) for k in ('start','event','end'))
-    if not start <= event <= end or (not allow_past and start < datetime.now(MANILA).date()):
+    fields_for_dates = fields(payload, dict(start=10,end=10))
+    start, end = (date.fromisoformat(fields_for_dates[k]) for k in ('start','end'))
+    raw_event = payload.get('event', '')
+    if raw_event is None:
+        raw_event = ''
+    if not isinstance(raw_event, str) or len(raw_event.strip()) > 10:
+        raise ValueError('Check the event field.')
+    raw_event = raw_event.strip()
+    if raw_event:
+        event = date.fromisoformat(raw_event)
+        if not start <= event <= end:
+            raise ValueError('Choose valid rental dates with the event inside the rental period.')
+        event_iso = event.isoformat()
+    else:
+        event_iso = ''
+    if start > end or (not allow_past and start < datetime.now(MANILA).date()):
         raise ValueError('Choose valid rental dates with the event inside the rental period.')
-    return {key: value.isoformat() for key, value in (('start', start), ('event', event), ('end', end))}
+    return {'start': start.isoformat(), 'event': event_iso, 'end': end.isoformat()}
 
 
 def makeup_time(value):
@@ -101,16 +130,89 @@ def check_makeup(db, row, exclude=0):
         raise ValueError('That time overlaps a confirmed makeup appointment.')
 
 
+def rental_meta(payload, *, owner=False, item_id=None, existing=None):
+    today_iso = datetime.now(MANILA).date().isoformat()
+    if not owner:
+        return {
+            'booked_on': today_iso,
+            'rental_price': catalog_price(item_id),
+            'down_payment_status': 'unverified',
+            'deposit_status': 'unverified',
+            'handed_over': 1,
+        }
+    if 'booked_on' in payload:
+        raw_booked = payload.get('booked_on')
+        if raw_booked in (None, ''):
+            booked_on = existing['booked_on'] if existing else today_iso
+        else:
+            if not isinstance(raw_booked, str) or len(raw_booked.strip()) != 10:
+                raise ValueError('Choose a valid booking date.')
+            try:
+                booked_on = date.fromisoformat(raw_booked.strip()).isoformat()
+            except ValueError:
+                raise ValueError('Choose a valid booking date.') from None
+    else:
+        booked_on = existing['booked_on'] if existing else today_iso
+
+    if 'rental_price' in payload:
+        raw_price = payload.get('rental_price')
+        if raw_price in (None, ''):
+            rental_price = None
+        elif isinstance(raw_price, int) and not isinstance(raw_price, bool) and 1 <= raw_price <= 1000000:
+            rental_price = raw_price
+        elif isinstance(raw_price, str) and raw_price.strip().isascii() and re.fullmatch(r'[1-9][0-9]{0,5}|1000000', raw_price.strip()):
+            rental_price = int(raw_price.strip())
+        else:
+            raise ValueError('Enter a valid rental price in pesos, or leave it blank.')
+    else:
+        rental_price = existing['rental_price'] if existing else catalog_price(item_id)
+
+    if 'down_payment_status' in payload:
+        down_payment_status = payload.get('down_payment_status')
+        if down_payment_status not in DOWN_PAYMENT_STATES:
+            raise ValueError('Choose a valid down payment status.')
+    else:
+        down_payment_status = existing['down_payment_status'] if existing else 'unverified'
+
+    if 'deposit_status' in payload:
+        deposit_status = payload.get('deposit_status')
+        if deposit_status not in DEPOSIT_STATES:
+            raise ValueError('Choose a valid security deposit status.')
+    else:
+        deposit_status = existing['deposit_status'] if existing else 'unverified'
+
+    if 'handed_over' in payload:
+        raw_handed = payload.get('handed_over')
+        if raw_handed in (True, 1, '1', 'true', 'on'):
+            handed_over = 1
+        elif raw_handed in (False, 0, '0', 'false', ''):
+            handed_over = 0
+        else:
+            raise ValueError('Choose whether the items have been handed over.')
+    else:
+        handed_over = existing['handed_over'] if existing else 1
+
+    return {
+        'booked_on': booked_on,
+        'rental_price': rental_price,
+        'down_payment_status': down_payment_status,
+        'deposit_status': deposit_status,
+        'handed_over': handed_over,
+    }
+
+
 def save(payload, *, owner=False):
     row = fields(payload, dict(item=40,size=16,name=100,contact=160,message=1000))
     if row['item'] not in CATALOG or row['size'] != CATALOG[row['item']][3]:
         raise ValueError('Choose a listed garment and size.')
     row.update(rental_dates(payload, allow_past=owner), source=source_for(payload,owner), confirmed=int(owner))
+    row.update(rental_meta(payload, owner=owner, item_id=row['item']))
     with closing(connect()) as db, db:
         db.execute('BEGIN IMMEDIATE')
         check_rental(db,row)
         return db.execute(
-            'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed) VALUES (:item,:size,:start,:end,:event,:name,:contact,:message,:source,:confirmed)',row
+            'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over) '
+            'VALUES (:item,:size,:start,:end,:event,:name,:contact,:message,:source,:confirmed,:booked_on,:rental_price,:down_payment_status,:deposit_status,:handed_over)',row
         ).lastrowid
 
 
@@ -145,8 +247,18 @@ def confirm(number, schedule=None):
         row = booking(db,'requests',number)
         if schedule is not None:
             row.update(rental_dates(schedule, allow_past=True))
+            row.update(rental_meta(schedule, owner=True, item_id=row['item'], existing=row))
+            if 'message' in schedule:
+                msg = schedule.get('message', '')
+                if not isinstance(msg, str) or len(msg) > 1000:
+                    raise ValueError('Check the message field.')
+                row['message'] = msg.strip()
         check_rental(db,row,number)
-        db.execute('UPDATE requests SET confirmed=1,start=:start,end=:end,event=:event WHERE id=:id',row)
+        db.execute(
+            'UPDATE requests SET confirmed=1,start=:start,end=:end,event=:event,message=:message,'
+            'booked_on=:booked_on,rental_price=:rental_price,down_payment_status=:down_payment_status,'
+            'deposit_status=:deposit_status,handed_over=:handed_over WHERE id=:id',row
+        )
 
 
 def confirm_appointment(number, schedule=None):
@@ -176,7 +288,7 @@ def close_booking(kind, number, action):
 
 def availability():
     with closing(connect()) as db:
-        return [dict(row) for row in db.execute('SELECT item,size,start,end FROM requests WHERE confirmed=1')]
+        return [dict(row) for row in db.execute('SELECT item,size,start,end,handed_over FROM requests WHERE confirmed=1')]
 
 
 def owner_records():
@@ -211,7 +323,7 @@ class Site(SimpleHTTPRequestHandler):
         elif path=='/owner':
             self.path = '/owner.html'
             super().do_GET()
-        elif path in ('/','/index.html','/style.css','/model.js','/app.js','/catalog.json','/owner.js','/owner.css') or re.fullmatch(r'/assets/[A-Za-z0-9-]+\.(webp|jpg|mp4)',path):
+        elif path in ('/','/index.html','/style.css','/model.js','/app.js','/catalog.json','/owner.js','/owner.css') or re.fullmatch(r'/assets/[A-Za-z0-9-]+\.(webp|jpg|png|mp4)',path):
             if path.endswith('.mp4') and self.headers.get('Range'):
                 p=ROOT/path.lstrip('/');match=re.fullmatch(r'bytes=(\d+)-(\d*)',self.headers['Range'])
                 if not p.is_file(): return self.send_error(404)
@@ -248,7 +360,13 @@ class Site(SimpleHTTPRequestHandler):
             number=handler(payload)
         except (ValueError, UnicodeError, OverflowError) as e:
             return self.reply(400,{'message':str(e)})
-        self.reply(201,{'message':f'Request #{number} saved in this preview. Confirmation is pending.'})
+        if self.path=='/request':
+            return self.reply(201,{
+                'id':number,
+                'status_label':'Rental Request Received',
+                'message':f'Rental Request Received (#{number}). Saved in this preview — Kian will review availability, verify any deposit separately, and confirm your booking.',
+            })
+        self.reply(201,{'id':number,'message':f'Request #{number} saved in this preview. Confirmation is pending.'})
 
     def update_owner_booking(self, payload):
         choices = fields(payload, {'kind': 10, 'action': 10})
@@ -258,14 +376,16 @@ class Site(SimpleHTTPRequestHandler):
         if action == 'add':
             save_booking = save if kind == 'rental' else save_appointment
             number = save_booking(payload, owner=True)
-            return {'message':f'Booking #{number} added.'}
+            label = f'Booking Confirmed (#{number}) added.' if kind == 'rental' else f'Booking #{number} added.'
+            return {'id':number, 'message':label}
         number = payload.get('id')
         if type(number) is not int or not 0 < number <= 2**63-1:
             raise ValueError('Invalid booking reference.')
         if action == 'confirm':
             confirm_booking = confirm if kind == 'rental' else confirm_appointment
             confirm_booking(number,payload)
-            return {'message':f'Booking #{number} confirmed.'}
+            label = f'Booking Confirmed (#{number}).' if kind == 'rental' else f'Booking #{number} confirmed.'
+            return {'id':number, 'message':label}
         status = close_booking(kind,number,action)
         return {'message':{2:'Rental marked returned.', -1:'Booking cancelled.', -2:'Request declined.'}[status]}
 

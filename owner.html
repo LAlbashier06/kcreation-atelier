@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="/assets/seal.webp">
+  <link rel="stylesheet" href="/owner.css">
+  <title>Studio desk · KCreation</title>
+</head>
+<body>
+  <header class="masthead"><div>
+    <strong>KCreation</strong><a href="/">View customer site ↗</a>
+  </div></header>
+  <main>
+    <header class="desk-heading">
+      <div><h1>Studio desk</h1><p>Rental requests and makeup appointments · Philippine time</p></div>
+      <div class="actions" id="add-actions" hidden>
+        <button class="primary" data-add="rental">Add rental</button>
+        <button class="primary" data-add="makeup">Add makeup appointment</button>
+      </div>
+    </header>
+    <p id="status" role="status">Opening the studio desk…</p>
+    <section id="desk" aria-label="Bookings" hidden>
+      <nav aria-label="Booking views">
+        <button aria-pressed="true" data-view="pending">New requests <span id="pending-count"></span></button>
+        <button aria-pressed="false" data-view="calendar">Calendar</button>
+        <button aria-pressed="false" data-view="history">History</button>
+      </nav>
+      <div id="records"></div>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <div class="dialog-heading"><h2 id="editor-title"></h2><button type="button" id="close" aria-label="Close">×</button></div>
+    <form id="booking-editor">
+      <fieldset id="new-fields">
+        <label>Booking source<select name="source" required>
+          <option>Messenger</option><option>Facebook page</option><option>Text</option>
+          <option>In person</option><option>Phone</option><option>Other</option>
+        </select></label>
+        <label>Customer name<input name="name" required maxlength="100"></label>
+        <label>Phone, email or chat handle<input name="contact" required maxlength="160"></label>
+        <label>Notes <small>(optional)</small><textarea name="message" maxlength="1000"></textarea></label>
+      </fieldset>
+      <fieldset id="rental-fields">
+        <label id="garment-field">Garment and size<select name="item" required></select></label>
+        <div class="date-grid">
+          <label>Pickup date<input name="start" type="date" required></label>
+          <label>Return date<input name="end" type="date" required></label>
+        </div>
+        <label>Event date<input name="event" type="date" required></label>
+      </fieldset>
+      <fieldset id="makeup-fields">
+        <label id="group-field">Number of people<input name="guests" type="number" min="1" max="99" value="1" required></label>
+        <div class="date-grid">
+          <label>Start<input name="slot" type="datetime-local" required></label>
+          <label>End<input name="until" type="datetime-local" required></label>
+        </div>
+      </fieldset>
+      <p id="edit-status" role="status"></p>
+      <button type="submit" class="primary" id="save-booking">Save booking</button>
+    </form>
+  </dialog>
+  <template id="record-template">
+    <article class="booking">
+      <div class="booking-info">
+        <small class="kind"></small>
+        <h3></h3>
+        <p class="when"></p>
+        <p class="person"></p>
+        <p class="contact"></p>
+        <p class="note" hidden></p>
+      </div>
+      <div class="actions"></div>
+    </article>
+  </template>
+  <script type="module" src="/owner.js"></script>
+</body>
+</html>

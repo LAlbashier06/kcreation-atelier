@@ -1,0 +1,58 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.5 Arial, sans-serif;
+  color: #25241e;
+  background: #f4f0e6;
+  --ink: #24231c;
+  --line: #d0c7b4;
+  --gold: #e2c487;
+}
+* {box-sizing: border-box}
+body {margin: 0}
+[hidden] {display: none !important}
+.masthead {background: #20211b; color: #f9f3e5}
+.masthead div, main {width: min(1120px, 92%); margin-inline: auto}
+.masthead div {display: flex; justify-content: space-between; gap: 1rem; align-items: center; min-height: 66px}
+.masthead strong {color: var(--gold); font: 1.65rem Georgia, serif}
+.masthead a {color: inherit; text-underline-offset: .25em}
+main {padding: clamp(1.4rem, 5vw, 4rem) 0 4rem}
+.desk-heading {display: flex; align-items: end; justify-content: space-between; gap: 1.3rem; flex-wrap: wrap}
+h1, h2, h3 {font-family: Georgia, serif; font-weight: 400; margin: 0; line-height: 1.12}
+h1 {font-size: clamp(2.7rem, 7vw, 4.4rem); letter-spacing: -.045em}
+h2 {font-size: 1.65rem}
+h3 {font-size: 1.55rem; margin-top: .35rem}
+p {margin: .4rem 0; overflow-wrap: anywhere}
+.desk-heading p {color: #5b5344}
+.actions {display: flex; gap: .5rem; flex-wrap: wrap; align-items: start}
+button, input, select, textarea {font: inherit}
+button {min-height: 44px; border: 1px solid #a99e85; padding: .55rem .85rem; background: #fbf8ef; color: var(--ink); cursor: pointer}
+button:hover {background: #ede3cb}
+button:disabled {opacity: .62; cursor: wait}
+.primary {background: var(--ink); color: #fff6de; border-color: var(--ink)}
+.primary:hover {background: #45412f}
+:focus-visible {outline: 3px solid #866120; outline-offset: 3px}
+#status {margin: 1.15rem 0; color: #54401c}
+#status:empty, #edit-status:empty {display: none}
+nav {display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin: 1.4rem 0 1.2rem}
+nav button {border: 0; border-bottom: 3px solid transparent; background: transparent}
+nav button[aria-pressed="true"] {border-bottom-color: #81612b; font-weight: bold}
+#pending-count {margin-left: .25rem}
+.booking {display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 1rem; padding: 1.15rem 0; border-bottom: 1px solid var(--line)}
+.booking-info {flex: 1 1 270px; min-width: 0}
+.kind {font-weight: bold; color: #6f4f1f; letter-spacing: .055em; text-transform: uppercase}
+.when {font-weight: bold}
+.person, .contact, .note {color: #5e5545}
+.note {white-space: pre-wrap}
+dialog {width: min(605px, 94vw); max-height: 90vh; max-height: 90dvh; border: 1px solid var(--line); padding: clamp(1rem, 4vw, 2rem); background: #fbf8ef; color: var(--ink)}
+dialog::backdrop {background: #211e19af}
+.dialog-heading {display: flex; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem}
+fieldset {padding: 0; border: 0; margin: 0 0 .7rem; min-width: 0; display: grid; gap: .6rem}
+label {display: grid; font-weight: bold; gap: .25rem; min-width: 0}
+input, select, textarea {display: block; width: 100%; min-width: 0; min-height: 44px; padding: .45rem; border: 1px solid #a99e85; background: #fffdf7}
+textarea {min-height: 64px; resize: vertical}
+.date-grid {display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .6rem}
+#edit-status {color: #8a321e; margin-bottom: .8rem}
+@media (max-width: 530px) {
+  .date-grid {grid-template-columns: 1fr}
+  .booking {gap: .55rem}
+}

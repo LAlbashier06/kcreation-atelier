@@ -1622,3 +1622,42 @@ button:disabled { opacity: .55; cursor: wait; }
     grid-template-columns: 1fr;
   }
 }
+
+/* === Kian's Signature Fleur-de-lis Emblem (Studio Desk) === */
+.kc-fleur {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.kc-fleur svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.kc-fleur--rail {
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  color: var(--gold);
+  opacity: .92;
+  filter: drop-shadow(0 1px 0 rgba(255, 246, 220, .18)) drop-shadow(0 2px 6px rgba(0, 0, 0, .4));
+}
+.rail-cta .kc-fleur-cta {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: currentColor;
+  filter: drop-shadow(0 1px 0 rgba(255, 245, 215, .32));
+  transition: transform .2s cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (hover: hover) and (pointer: fine) {
+  .rail-cta:hover .kc-fleur-cta,
+  .rail-cta:focus-visible .kc-fleur-cta {
+    transform: scale(1.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-cta .kc-fleur-cta {
+    transition: none !important;
+  }
+}

@@ -202,4 +202,43 @@ class CalendarTest(unittest.TestCase):
         self.assertEqual(studio.availability()[0]['item'], 'acc5')
         studio.close_booking('rental', booking_id, 'return')
         self.assertEqual(studio.availability(), [])
+
+    def test_edit_and_delete_history_and_new_sources(self):
+        day = lambda n: (self.day+timedelta(days=n)).isoformat()
+        rid = studio.save(dict(
+            item='classic1', size='M', start=day(0), end=day(2), event=day(1),
+            name='Ana Cruz', contact='ana@example.invalid', message='Initial note',
+            source='Gmail / Email', down_payment_status='received', deposit_status='received', handed_over=1
+        ), owner=True)
+        studio.close_booking('rental', rid, 'return')
+        # Edit a returned history record (name, piece, deposit status, source, notes)
+        studio.update_booking('rental', rid, dict(
+            name='Ana Maria Cruz', item='modern7', rental_price='2800',
+            deposit_status='returned', source='Instagram', message='Updated after return'
+        ))
+        row = studio.owner_records()['rentals'][0]
+        self.assertEqual(row['name'], 'Ana Maria Cruz')
+        self.assertEqual(row['item'], 'modern7')
+        self.assertEqual(row['size'], 'L')
+        self.assertEqual(row['rental_price'], 2800)
+        self.assertEqual(row['deposit_status'], 'returned')
+        self.assertEqual(row['source'], 'Instagram')
+        self.assertEqual(row['confirmed'], 2)
+        # Permanently delete the history record
+        studio.delete_booking('rental', rid)
+        self.assertEqual(studio.owner_records()['rentals'], [])
+        with self.assertRaises(ValueError):
+            studio.delete_booking('rental', rid)
+
+        # Makeup edit (guests, notes, source) and delete
+        mid = studio.save_appointment(dict(
+            slot=day(1)+'T09:00', until=day(1)+'T11:00', guests='2',
+            name='Bea', contact='09170000000', message='Soft glam', source='TikTok'
+        ), owner=True)
+        studio.update_booking('makeup', mid, dict(guests='4', message='Updated to bridal entourage'))
+        mrow = studio.owner_records()['makeup'][0]
+        self.assertEqual(mrow['guests'], 4)
+        self.assertEqual(mrow['message'], 'Updated to bridal entourage')
+        studio.delete_booking('makeup', mid)
+        self.assertEqual(studio.owner_records()['makeup'], [])
 if __name__=='__main__':unittest.main()

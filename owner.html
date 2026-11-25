@@ -4,95 +4,274 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#161714">
   <link rel="icon" href="/assets/seal.webp">
-  <link rel="stylesheet" href="/owner.css?v=rental-policy-1">
-  <title>Studio desk · KCreation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/owner.css?v=desk-4">
+  <title>Studio Desk · KCreation</title>
 </head>
 <body>
-  <header class="masthead"><div>
-    <strong>KCreation</strong><a href="/">View customer site ↗</a>
-  </div></header>
-  <main>
-    <header class="desk-heading">
-      <div><h1>Studio desk</h1><p>Rental requests and makeup appointments · Philippine time</p></div>
-      <div class="actions" id="add-actions" hidden>
-        <button class="primary" data-add="rental">Add rental</button>
-        <button class="primary" data-add="makeup">Add makeup appointment</button>
+  <div class="desk-shell" id="app-shell">
+    <!-- Left Obsidian Atelier Rail -->
+    <aside class="rail" aria-label="Studio navigation">
+      <div class="rail-brand">
+        <span class="brand-mark" aria-hidden="true">K<b>C</b></span>
+        <div class="brand-text">
+          <strong>KCreation</strong>
+          <span>Studio Desk</span>
+        </div>
+      </div>
+
+      <div class="rail-create" id="add-actions" hidden>
+        <button type="button" class="rail-cta" data-add="rental">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+          <span>Log rental</span>
+        </button>
+        <button type="button" class="rail-cta rail-cta--ghost" data-add="makeup">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 11.7 8.3 16.5 10l-4.8 1.7L10 16.5l-1.7-4.8L3.5 10l4.8-1.7Z"/></svg>
+          <span>Log makeup</span>
+        </button>
+      </div>
+
+      <nav class="rail-nav" id="desk-nav" aria-label="Workspace views" hidden>
+        <button type="button" data-view="inbox" aria-pressed="true">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5.5M3 11.5h4.2l1.3 2h3l1.3-2H17M3 11.5V15a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3.5"/></svg>
+          <span>Inbox</span>
+          <span class="nav-count" id="nav-pending-count" hidden>0</span>
+        </button>
+        <button type="button" data-view="schedule" aria-pressed="false">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M6.5 2.5v3M13.5 2.5v3M3 8.5h14"/></svg>
+          <span>Schedule</span>
+          <span class="nav-count nav-count--subtle" id="nav-active-count" hidden>0</span>
+        </button>
+        <button type="button" data-view="wardrobe" aria-pressed="false">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4.5a1.5 1.5 0 1 1 1.3 2.25L10 8l6.2 3.8a1.2 1.2 0 0 1-.63 2.2H4.43a1.2 1.2 0 0 1-.63-2.2L10 8"/></svg>
+          <span>Wardrobe</span>
+          <span class="nav-count nav-count--subtle" id="nav-wardrobe-count">26</span>
+        </button>
+        <button type="button" data-view="archive" aria-pressed="false">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="3.5" rx="1"/><path d="M4.5 7.5V15a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V7.5M8.5 11h3"/></svg>
+          <span>History</span>
+          <span class="nav-count nav-count--subtle" id="nav-history-count" hidden>0</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="sync-pill" id="sync-pill">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span id="sync-label">Connecting…</span>
+        </div>
+        <button type="button" class="rail-link rail-lock" id="lock-desk-btn" hidden>
+          <span>Lock desk</span>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="9" width="11" height="7.5" rx="1.8"/><path d="M7 9V6.8a3 3 0 0 1 6 0V9"/></svg>
+        </button>
+        <a class="rail-link" href="/" target="_blank" rel="noopener">
+          <span>Customer site</span>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 13 13 7M8.5 7H13v4.5"/></svg>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Primary Workspace -->
+    <div class="workspace-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="mobile-mark" aria-hidden="true">K<b>C</b></span>
+          <h1 id="view-title">Studio Desk</h1>
+          <span class="tz-tag" id="manila-clock">Philippine time</span>
+        </div>
+        <div class="topbar-right">
+          <label class="search-field" id="search-wrap" hidden>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.5 13.5 3.5 3.5"/></svg>
+            <input id="search-input" type="search" placeholder="Search client, piece, #ID…" autocomplete="off">
+            <kbd aria-hidden="true">/</kbd>
+          </label>
+          <button type="button" class="icon-btn mobile-add" id="mobile-add-btn" aria-label="Log booking" hidden>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+          </button>
+          <button type="button" class="icon-btn mobile-lock" id="mobile-lock-btn" aria-label="Lock Studio Desk" hidden>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="9" width="11" height="7.5" rx="1.8"/><path d="M7 9V6.8a3 3 0 0 1 6 0V9"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="alerts-btn" aria-label="Notifications" aria-expanded="false" aria-controls="alerts-popover" hidden>
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 13.5H5l1.3-2V8.2a3.7 3.7 0 1 1 7.4 0v3.3l1.3 2Z"/><path d="M8.5 15.8a1.7 1.7 0 0 0 3 0"/></svg>
+            <span class="bell-badge" id="alerts-badge" hidden>0</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Live Telemetry Bar (integrated, clickable filters) -->
+      <div class="telemetry-strip" id="telemetry-strip" hidden role="region" aria-label="Studio summary">
+        <button type="button" class="telemetry-cell" data-telemetry="pending">
+          <span class="t-label">Needs review</span>
+          <strong class="t-val" id="stat-pending">0</strong>
+        </button>
+        <button type="button" class="telemetry-cell" data-telemetry="out">
+          <span class="t-label">Out with clients</span>
+          <strong class="t-val" id="stat-out">0</strong>
+        </button>
+        <button type="button" class="telemetry-cell" data-telemetry="due">
+          <span class="t-label">Return radar (≤3d)</span>
+          <strong class="t-val" id="stat-due">0</strong>
+        </button>
+        <button type="button" class="telemetry-cell" data-telemetry="deposits">
+          <span class="t-label">Deposits held</span>
+          <strong class="t-val" id="stat-deposits">₱0</strong>
+        </button>
+      </div>
+
+      <p id="status" class="banner-status" role="status">Opening the studio desk…</p>
+
+      <!-- Clean Studio Desk Sign-In Gate (shown online when passcode is required) -->
+      <section class="signin-panel" id="signin-panel" hidden aria-labelledby="signin-title">
+        <div class="signin-card">
+          <h2 id="signin-title">Sign in to Studio Desk</h2>
+          <p>Enter KCreation's owner passcode to view and manage rental requests, schedule, and makeup bookings.</p>
+          <form id="signin-form" class="form-group">
+            <label class="field">
+              <span>Owner passcode</span>
+              <input id="signin-key" type="password" autocomplete="current-password" placeholder="Enter passcode" required>
+            </label>
+            <p id="signin-error" class="form-error" role="status"></p>
+            <button type="submit" class="btn-primary" id="signin-submit">Open Studio Desk</button>
+          </form>
+        </div>
+      </section>
+
+      <main class="workspace-main" id="desk" hidden>
+        <!-- Contextual View Toolbar -->
+        <div class="view-toolbar" id="view-toolbar"></div>
+        <!-- Active View Content -->
+        <div class="view-canvas" id="view-canvas"></div>
+      </main>
+    </div>
+
+    <!-- Right-Hand Live Atelier Inspector Pane (Desktop docked, Mobile slide-over sheet) -->
+    <aside class="inspector" id="inspector" aria-label="Booking inspector" hidden>
+      <div class="inspector-head">
+        <h2 id="inspector-title">Today's briefing</h2>
+        <button type="button" class="icon-btn icon-btn--sm" id="inspector-close" aria-label="Close inspector" hidden>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
+        </button>
+      </div>
+      <div class="inspector-body" id="inspector-body"></div>
+    </aside>
+  </div>
+
+  <!-- Mobile Bottom Navigation Dock -->
+  <nav class="mobile-dock" id="mobile-dock" aria-label="Mobile workspace navigation" hidden>
+    <button type="button" data-view="inbox" aria-pressed="true">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5.5M3 11.5h4.2l1.3 2h3l1.3-2H17M3 11.5V15a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3.5"/></svg>
+      <span>Inbox</span>
+      <i class="dock-dot" id="dock-pending-dot" hidden></i>
+    </button>
+    <button type="button" data-view="schedule" aria-pressed="false">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2"/><path d="M6.5 2.5v3M13.5 2.5v3M3 8.5h14"/></svg>
+      <span>Schedule</span>
+    </button>
+    <button type="button" data-view="wardrobe" aria-pressed="false">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4.5a1.5 1.5 0 1 1 1.3 2.25L10 8l6.2 3.8a1.2 1.2 0 0 1-.63 2.2H4.43a1.2 1.2 0 0 1-.63-2.2L10 8"/></svg>
+      <span>Wardrobe</span>
+    </button>
+    <button type="button" data-view="archive" aria-pressed="false">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="3.5" rx="1"/><path d="M4.5 7.5V15a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V7.5M8.5 11h3"/></svg>
+      <span>History</span>
+    </button>
+  </nav>
+
+  <!-- Notification Center Popover -->
+  <section class="alerts-popover" id="alerts-popover" hidden aria-label="Studio notifications">
+    <header class="alerts-head">
+      <h2>Studio alerts</h2>
+      <div class="alerts-controls">
+        <button type="button" class="chip-toggle" id="toggle-sound" aria-pressed="false">Chime off</button>
+        <button type="button" class="chip-toggle" id="toggle-desktop-notify" aria-pressed="false">Browser alerts</button>
       </div>
     </header>
-    <p id="status" role="status">Opening the studio desk…</p>
-    <section id="desk" aria-label="Bookings" hidden>
-      <nav aria-label="Booking views">
-        <button aria-pressed="true" data-view="pending">New requests <span id="pending-count"></span></button>
-        <button aria-pressed="false" data-view="calendar">Calendar</button>
-        <button aria-pressed="false" data-view="history">History</button>
-      </nav>
-      <div id="records"></div>
-    </section>
-  </main>
-  <dialog id="editor" aria-labelledby="editor-title">
-    <div class="dialog-heading"><h2 id="editor-title"></h2><button type="button" id="close" aria-label="Close">×</button></div>
-    <form id="booking-editor">
-      <fieldset id="new-fields">
-        <label>Booking source<select name="source" required>
-          <option>Messenger</option><option>Facebook page</option><option>Text</option>
-          <option>In person</option><option>Phone</option><option>Other</option>
-        </select></label>
-        <label>Customer name<input name="name" required maxlength="100"></label>
-        <label>Phone, email or chat handle<input name="contact" required maxlength="160"></label>
-        <label>Notes <small>(optional)</small><textarea name="message" maxlength="1000"></textarea></label>
+    <div class="alerts-list" id="alerts-list"></div>
+    <footer class="alerts-foot">
+      <span>Live sync active (4s). On Cloudflare, new requests also send instant email alerts via Resend.</span>
+      <button type="button" class="btn-secondary alerts-test-btn" id="test-email-btn">Send test email</button>
+    </footer>
+  </section>
+
+  <!-- New Booking Dialog (used only when creating a fresh walk-in/Messenger booking) -->
+  <dialog id="editor" class="desk-dialog" aria-labelledby="editor-title">
+    <header class="dialog-head">
+      <h2 id="editor-title">Log new booking</h2>
+      <button type="button" id="close" class="icon-btn icon-btn--sm" aria-label="Close">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
+      </button>
+    </header>
+    <form id="booking-editor" class="dialog-body">
+      <div class="mode-switch" id="new-kind-switch" role="group" aria-label="Booking type">
+        <button type="button" data-new-kind="rental" aria-pressed="true">Garment or accessory rental</button>
+        <button type="button" data-new-kind="makeup" aria-pressed="false">Makeup appointment</button>
+      </div>
+
+      <fieldset id="new-fields" class="form-group">
+        <div class="field-row">
+          <label class="field"><span>Booking source</span><select name="source" required>
+            <option>Messenger</option><option>Facebook page</option><option>Gmail / Email</option>
+            <option>Instagram</option><option>TikTok</option><option>Text</option>
+            <option>In person</option><option>Phone</option><option>Other</option>
+          </select></label>
+          <label class="field"><span>Customer name</span><input name="name" required maxlength="100" placeholder="Full name"></label>
+        </div>
+        <label class="field"><span>Phone, email, or chat handle</span><input name="contact" required maxlength="160" placeholder="09XX / Messenger / Email"></label>
+        <label class="field"><span>Notes or measurements <small>(optional)</small></span><textarea name="message" maxlength="1000" placeholder="Fitting sizes, paired accessories, pickup notes"></textarea></label>
       </fieldset>
-      <fieldset id="rental-fields">
-        <label id="garment-field">Garment and size<select name="item" required></select></label>
-        <div class="date-grid">
-          <label>Pickup date<input name="start" type="date" required></label>
-          <label>Return date<input name="end" type="date" required></label>
+
+      <fieldset id="rental-fields" class="form-group">
+        <label id="garment-field" class="field"><span>Garment or accessory</span><select name="item" required></select></label>
+        <div class="field-row">
+          <label class="field"><span>Pickup date</span><input name="start" type="date" required></label>
+          <label class="field"><span>Return date</span><input name="end" type="date" required></label>
         </div>
-        <div class="date-grid">
-          <label>Event date <small>(optional)</small><input name="event" type="date"></label>
-          <label>Booking date <small>(optional)</small><input name="booked_on" type="date"></label>
+        <div class="field-row">
+          <label class="field"><span>Event date <small>(optional)</small></span><input name="event" type="date"></label>
+          <label class="field"><span>Booking date <small>(optional)</small></span><input name="booked_on" type="date"></label>
         </div>
-        <label>Rental price in ₱ <small>(optional — leave blank if unknown)</small><input name="rental_price" type="number" min="1" max="1000000" step="1" placeholder="Price on request"></label>
-        <p id="owner-balance-preview" class="balance-preview"></p>
-        <div class="date-grid">
-          <label>Down payment (₱500)<select name="down_payment_status">
+        <label class="field"><span>Rental price in ₱ <small>(optional, leave blank if unset)</small></span><input name="rental_price" type="number" min="1" max="1000000" step="1" placeholder="Price on request"></label>
+        <p id="owner-balance-preview" class="balance-strip"></p>
+        <div class="field-row">
+          <label class="field"><span>Down payment (₱500)</span><select name="down_payment_status">
             <option value="unverified">Not yet verified</option>
             <option value="received">Verified received (₱500)</option>
           </select></label>
-          <label>Refundable security deposit (₱1,000)<select name="deposit_status">
+          <label class="field"><span>Refundable deposit (₱1,000)</span><select name="deposit_status">
             <option value="unverified">Not yet verified</option>
             <option value="received">Verified received (₱1,000)</option>
             <option value="returned">Returned to customer</option>
           </select></label>
         </div>
-        <label class="checkbox-row"><input type="checkbox" name="handed_over" value="1"><span>Items already handed over (mark as currently rented)</span></label>
-        <p class="editor-hint">Verify GCash or cash receipt before recording the ₱500 down payment or ₱1,000 refundable security deposit as received. Items are due within 3 calendar days after the event.</p>
+        <label class="check-field"><input type="checkbox" name="handed_over" value="1"><span>Items already handed over to customer</span></label>
+        <p class="form-hint">Verify GCash or cash receipt before marking ₱500 down payment or ₱1,000 deposit received. Returns are due within 3 calendar days after the event.</p>
       </fieldset>
-      <fieldset id="makeup-fields">
-        <label id="group-field">Number of people<input name="guests" type="number" min="1" max="99" value="1" required></label>
-        <div class="date-grid">
-          <label>Start<input name="slot" type="datetime-local" required></label>
-          <label>End<input name="until" type="datetime-local" required></label>
+
+      <fieldset id="makeup-fields" class="form-group" hidden disabled>
+        <label id="group-field" class="field"><span>Number of people</span><input name="guests" type="number" min="1" max="99" value="1" required></label>
+        <div class="field-row">
+          <label class="field"><span>Start time</span><input name="slot" type="datetime-local" required></label>
+          <label class="field"><span>End time</span><input name="until" type="datetime-local" required></label>
         </div>
       </fieldset>
-      <p id="edit-status" role="status"></p>
-      <button type="submit" class="primary" id="save-booking">Save booking</button>
+
+      <p id="edit-status" class="form-error" role="status"></p>
+      <div class="dialog-foot">
+        <button type="button" class="btn-secondary" id="cancel-dialog">Cancel</button>
+        <button type="submit" class="btn-primary" id="save-booking">Save confirmed booking</button>
+      </div>
     </form>
   </dialog>
-  <template id="record-template">
-    <article class="booking">
-      <div class="booking-info">
-        <small class="kind"></small>
-        <h3></h3>
-        <p class="when"></p>
-        <p class="payment" hidden></p>
-        <p class="person"></p>
-        <p class="contact"></p>
-        <p class="note" hidden></p>
-      </div>
-      <div class="actions"></div>
-    </article>
-  </template>
-  <script type="module" src="/owner.js?v=rental-policy-2"></script>
+
+  <!-- Live Toast Container -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Inspector Mobile Backdrop -->
+  <div class="inspector-scrim" id="inspector-scrim" hidden></div>
+
+  <script type="module" src="/owner.js?v=desk-5"></script>
 </body>
 </html>

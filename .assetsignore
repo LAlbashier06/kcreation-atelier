@@ -1,0 +1,21 @@
+# Exclude non-public backend, config, docs, and local scripts from Cloudflare Workers Static Assets
+.git
+.agents
+.wrangler
+node_modules
+src
+*.py
+*.pyc
+__pycache__
+*.cmd
+*.md
+*.sql
+*.jsonc
+*.ts
+package.json
+package-lock.json
+.env
+.env.*
+.dev.vars
+.gitignore
+.assetsignore

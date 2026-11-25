@@ -9,8 +9,8 @@ CATALOG = {r[0]: r for r in json.loads((ROOT/'catalog.json').read_text(encoding=
 DB = Path(os.environ.get('KCREATION_PREVIEW_DB', Path(os.environ.get('LOCALAPPDATA', Path.home()))/'KCreationPreview'/'requests.sqlite'))
 MANILA = timezone(timedelta(hours=8))
 
-OWNER_KEY = secrets.token_urlsafe(32)
-SOURCES = ('Messenger', 'Facebook page', 'Text', 'In person', 'Phone', 'Other')
+OWNER_KEY = os.environ.get('KCREATION_OWNER_KEY') or secrets.token_urlsafe(32)
+SOURCES = ('Messenger', 'Facebook page', 'Gmail / Email', 'Instagram', 'TikTok', 'Text', 'In person', 'Phone', 'Other')
 DOWN_PAYMENT_STATES = ('unverified', 'received')
 DEPOSIT_STATES = ('unverified', 'received', 'returned')
 TABLES = {'rental': 'requests', 'makeup': 'appointments'}
@@ -267,10 +267,90 @@ def confirm_appointment(number, schedule=None):
         row = booking(db,'appointments',number)
         if schedule is not None:
             row.update(makeup_times(schedule))
+            if 'message' in schedule:
+                msg = schedule.get('message', '')
+                if not isinstance(msg, str) or len(msg) > 1000:
+                    raise ValueError('Check the message field.')
+                row['message'] = msg.strip()
         elif row['until'] is None:
             row['until'] = (makeup_time(row['slot']) + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')
         check_makeup(db,row,number)
-        db.execute('UPDATE appointments SET confirmed=1,slot=:slot,until=:until WHERE id=:id',row)
+        db.execute('UPDATE appointments SET confirmed=1,slot=:slot,until=:until,message=:message WHERE id=:id',row)
+
+
+def update_booking(kind, number, payload):
+    table = TABLES[kind]
+    with closing(connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        existing = db.execute(f'SELECT * FROM {table} WHERE id=?', (number,)).fetchone()
+        if not existing:
+            raise ValueError('This booking no longer exists.')
+        row = dict(existing)
+        if 'name' in payload:
+            row['name'] = fields(payload, dict(name=100))['name']
+        if 'contact' in payload:
+            row['contact'] = fields(payload, dict(contact=160))['contact']
+        if 'message' in payload:
+            msg = payload.get('message', '')
+            if not isinstance(msg, str) or len(msg) > 1000:
+                raise ValueError('Check the message field.')
+            row['message'] = msg.strip()
+        if 'source' in payload:
+            src = payload.get('source')
+            if src not in ('Website', *SOURCES):
+                raise ValueError('Choose a valid booking source.')
+            row['source'] = src
+
+        if kind == 'rental':
+            if 'item' in payload:
+                item_id = fields(payload, dict(item=40))['item']
+                if item_id not in CATALOG:
+                    raise ValueError('Choose a listed garment or accessory.')
+                row['item'] = item_id
+                row['size'] = CATALOG[item_id][3]
+            if any(k in payload for k in ('start', 'end', 'event')):
+                merged_dates = {
+                    'start': payload.get('start', row['start']),
+                    'end': payload.get('end', row['end']),
+                    'event': payload.get('event', row['event'] or ''),
+                }
+                row.update(rental_dates(merged_dates, allow_past=True))
+            row.update(rental_meta(payload, owner=True, item_id=row['item'], existing=row))
+            if row['confirmed'] == 1:
+                check_rental(db, row, number)
+            db.execute(
+                'UPDATE requests SET item=:item,size=:size,start=:start,end=:end,event=:event,'
+                'name=:name,contact=:contact,message=:message,source=:source,'
+                'booked_on=:booked_on,rental_price=:rental_price,down_payment_status=:down_payment_status,'
+                'deposit_status=:deposit_status,handed_over=:handed_over WHERE id=:id', row
+            )
+        else:
+            if 'guests' in payload:
+                raw_guests = str(payload.get('guests', '')).strip()
+                if not raw_guests.isascii() or re.fullmatch(r'[1-9][0-9]?', raw_guests) is None:
+                    raise ValueError('Enter a group size between 1 and 99.')
+                row['guests'] = int(raw_guests)
+            if any(k in payload for k in ('slot', 'until')):
+                merged_times = {
+                    'slot': payload.get('slot', row['slot']),
+                    'until': payload.get('until', row['until'] or (makeup_time(row['slot']) + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')),
+                }
+                row.update(makeup_times(merged_times))
+            if row['confirmed'] == 1:
+                check_makeup(db, row, number)
+            db.execute(
+                'UPDATE appointments SET slot=:slot,until=:until,guests=:guests,'
+                'name=:name,contact=:contact,message=:message,source=:source WHERE id=:id', row
+            )
+
+
+def delete_booking(kind, number):
+    table = TABLES[kind]
+    with closing(connect()) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        cur = db.execute(f'DELETE FROM {table} WHERE id=?', (number,))
+        if cur.rowcount == 0:
+            raise ValueError('This booking no longer exists.')
 
 
 def close_booking(kind, number, action):
@@ -318,7 +398,8 @@ class Site(SimpleHTTPRequestHandler):
             self.reply(200,availability())
         elif path=='/owner/bookings':
             if not self.has_owner_key():
-                return self.reply(401,{'message':'Open the Studio desk from Preview.cmd to sign in.'})
+                msg = 'Incorrect owner passcode. Please try again.' if self.headers.get('Authorization') else 'Sign in with your Studio Desk passcode to continue.'
+                return self.reply(401,{'message':msg})
             self.reply(200,owner_records())
         elif path=='/owner':
             self.path = '/owner.html'
@@ -349,7 +430,8 @@ class Site(SimpleHTTPRequestHandler):
         if self.headers.get('Host')!=f'127.0.0.1:{self.server.server_port}' or self.headers.get('Origin') not in (None,'http://'+self.headers['Host']) or self.headers.get_content_type()!='application/json':
             return self.send_error(403)
         if owner and not self.has_owner_key():
-            return self.reply(401,{'message':'Open the Studio desk from Preview.cmd to sign in.'})
+            msg = 'Incorrect owner passcode. Please try again.' if self.headers.get('Authorization') else 'Sign in with your Studio Desk passcode to continue.'
+            return self.reply(401,{'message':msg})
         try:
             n=int(self.headers.get('Content-Length',0))
             if not 0<n<=8192:raise ValueError('Invalid request size.')
@@ -364,14 +446,16 @@ class Site(SimpleHTTPRequestHandler):
             return self.reply(201,{
                 'id':number,
                 'status_label':'Rental Request Received',
-                'message':f'Rental Request Received (#{number}). Saved in this preview — Kian will review availability, verify any deposit separately, and confirm your booking.',
+                'message':f'Rental Request Received (#{number}). Saved in this preview. Kian will review availability, verify any deposit separately, and confirm your booking.',
             })
         self.reply(201,{'id':number,'message':f'Request #{number} saved in this preview. Confirmation is pending.'})
 
     def update_owner_booking(self, payload):
+        if isinstance(payload, dict) and payload.get('action') == 'test_email':
+            return {'message': 'Email alerts run on your live Cloudflare Worker with RESEND_API_KEY. Local preview saves bookings only.'}
         choices = fields(payload, {'kind': 10, 'action': 10})
         kind, action = choices['kind'], choices['action']
-        if kind not in TABLES or action not in ('add','confirm','cancel','return'):
+        if kind not in TABLES or action not in ('add','confirm','edit','delete','cancel','return'):
             raise ValueError('Invalid booking action.')
         if action == 'add':
             save_booking = save if kind == 'rental' else save_appointment
@@ -386,6 +470,12 @@ class Site(SimpleHTTPRequestHandler):
             confirm_booking(number,payload)
             label = f'Booking Confirmed (#{number}).' if kind == 'rental' else f'Booking #{number} confirmed.'
             return {'id':number, 'message':label}
+        if action == 'edit':
+            update_booking(kind, number, payload)
+            return {'id': number, 'message': f'Booking #{number} updated.'}
+        if action == 'delete':
+            delete_booking(kind, number)
+            return {'id': number, 'message': f'Booking #{number} deleted.'}
         status = close_booking(kind,number,action)
         return {'message':{2:'Rental marked returned.', -1:'Booking cancelled.', -2:'Request declined.'}[status]}
 

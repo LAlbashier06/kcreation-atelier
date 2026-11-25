@@ -13,3 +13,6 @@ __pycache__/
 *.pem
 *.key
 *.log
+.wrangler/
+.dev.vars
+node_modules/

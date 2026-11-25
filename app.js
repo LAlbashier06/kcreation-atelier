@@ -1,4 +1,4 @@
-import {showModel,attachHover,restoreStage} from './model.js?v=accessories-1';
+import {showModel,attachHover,restoreStage} from './model.js?v=showcase-4';
 const $=s=>document.querySelector(s);
 const items=await fetch('catalog.json').then(r=>r.json());
 let reserved=await fetch('availability').then(r=>r.json()),category='Barong',style='All styles',selected;
@@ -102,7 +102,7 @@ buttons($('#filters'),categories,category,choose);
 function createCard(item){
   const [id,name,type,size,desc]=item,card=document.createElement('article');card.className='card';
   const accessory=type==='Accessories';
-  card.innerHTML='<div class="surface"><img loading="lazy"></div><small></small><h3></h3><details class="fabric-notes"><summary></summary><p class="desc"></p></details><p class="meta"></p><p class="avail"></p><div class="links"><button>View in 3D</button><button>Photos</button><button>RENT</button></div>';
+  card.innerHTML='<div class="surface"><span class="card-light" aria-hidden="true"></span><span class="card-shadow" aria-hidden="true"></span><img loading="lazy"></div><small></small><h3></h3><details class="fabric-notes"><summary></summary><p class="desc"></p></details><p class="meta"></p><p class="avail"></p><div class="links"><button>View in 3D</button><button>Photos</button><button>RENT</button></div>';
   const price=itemPrice(item);
   const sizeLabel=size==='One size'?size:'Size '+size;
   const q=s=>card.querySelector(s);q('img').src='assets/'+id+'-form.webp';q('img').alt=name;q('small').textContent=type;q('h3').textContent=name;q('summary').textContent=accessory?'Piece details':'Garment details';q('.desc').textContent=desc;q('.meta').textContent=sizeLabel+' · '+(price?peso(price):'Price on request');card.dataset.item=id;updateAvailability(card);
@@ -113,7 +113,7 @@ function createCard(item){
     display(item);$('#stage').scrollIntoView({block:'center'});$('#stage').focus({preventScroll:true});
   };
   photos.onclick=()=>{ $('#photoName').textContent=name;$('#photos').replaceChildren();
-    for(const [i,key] of [id,item[5]].filter(Boolean).entries()){const fig=document.createElement('figure'),im=new Image(),caption=document.createElement('figcaption');im.src='assets/'+key+'.webp';im.alt=name+' — '+(i?'back':'front');caption.textContent=i?'Back view':'Front view';fig.append(im,caption);$('#photos').append(fig)}$('#detail').showModal()};
+    for(const [i,key] of [id,item[5]].filter(Boolean).entries()){const fig=document.createElement('figure'),im=new Image(),caption=document.createElement('figcaption');im.src='assets/'+key+'.webp';im.alt=name+' - '+(i?'back':'front');caption.textContent=i?'Back view':'Front view';fig.append(im,caption);$('#photos').append(fig)}$('#detail').showModal()};
   rent.onclick=()=>openBooking(item);
   return card;
 }
@@ -174,9 +174,11 @@ function configureDepositQr(){
   if(!DEPOSIT_QR_SRC){
     card.hidden=true;pending.hidden=false;return;
   }
-  caption.textContent=CONFIRMED_RECIPIENT_NAME
-    ?`GCash / InstaPay QR · Recipient: ${CONFIRMED_RECIPIENT_NAME}`
-    :'GCash / InstaPay QR · Verify recipient details in your app before sending. Display name will be listed once confirmed by Kian.';
+  if(CONFIRMED_RECIPIENT_NAME){
+    caption.replaceChildren(document.createTextNode('GCash / InstaPay QR · '),Object.assign(document.createElement('strong'),{textContent:'Recipient: '+CONFIRMED_RECIPIENT_NAME}));
+  }else{
+    caption.textContent='GCash / InstaPay QR · Verify recipient details in your app before sending. Display name will be listed once confirmed by Kian.';
+  }
   img.onload=()=>{card.hidden=false;pending.hidden=true};
   img.onerror=()=>{card.hidden=true;pending.hidden=false};
   if(img.getAttribute('src')!==DEPOSIT_QR_SRC)img.src=DEPOSIT_QR_SRC;
@@ -190,7 +192,7 @@ function setupSlideConfirm(form,onConfirm){
   const labels={
     idle:root.dataset.idle||'Slide to confirm',
     ready:root.dataset.ready||'Release to confirm',
-    sending:root.dataset.sending||'Sending…',
+    sending:root.dataset.sending||'Submitting…',
     sent:root.dataset.sent||'Confirmed',
   };
   let drag=null,currentX=0,progress=0,locked=false;

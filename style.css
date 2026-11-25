@@ -695,31 +695,116 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
   transform: translate3d(var(--mx), calc(var(--my) + 1.5px), 0) scale(.985);
 }
 
-/* Variant 1: Burnished Gold CTA (#makeup-book on dark gallery) */
+/* Variant 1: Obsidian & Gilded Silk Curtain CTA (#makeup-book on dark gallery) */
 .atelier-btn--gold {
-  background: linear-gradient(135deg, #ebd29d 0%, #d8b571 54%, #c49b52 100%);
-  color: #181914;
-  border: 1px solid #f0daaa88;
-  box-shadow: 0 10px 26px #00000045, inset 0 1px 0 #fff5dc88;
+  --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
+  border-radius: 4px;
+  min-height: 54px;
+  padding: 9px 10px 9px 18px;
+  gap: 14px;
+  background: linear-gradient(180deg, #1d1e19 0%, #151612 100%);
+  color: #f3dfb2;
+  border: 1px solid #d8b879a8;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(246, 224, 173, .22);
+  font-family: 'DM Sans', Arial, sans-serif;
+  letter-spacing: .045em;
+  transition: transform .14s var(--ease-ui), border-color .22s ease, color .22s ease, box-shadow .24s ease;
+}
+.atelier-btn--gold::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 2px;
+  border: 1px solid rgba(216, 184, 121, .28);
+  opacity: 1;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity .22s ease, border-color .22s ease;
+}
+.atelier-btn--gold::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(125deg, #f0d79e 0%, #d8b571 52%, #c39a4f 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform .26s var(--ease-ui);
+}
+.atelier-btn--gold .btn-mark {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: #d8b879;
+  pointer-events: none;
+  transition: transform .26s var(--ease-ui), color .22s ease;
+}
+.atelier-btn--gold .btn-mark svg {
+  width: 15px;
+  height: 15px;
 }
 .atelier-btn--gold .btn-orb {
-  background: #181915;
-  color: #ebd097;
+  width: 36px;
+  height: 36px;
+  border-radius: 3px;
+  background: rgba(216, 184, 121, .14);
+  border: 1px solid rgba(216, 184, 121, .45);
+  color: #f3dfb2;
+  overflow: hidden;
+  transition: background-color .22s ease, border-color .22s ease, color .22s ease, transform .24s var(--ease-ui);
 }
-.atelier-btn--gold:is(:hover, :focus-visible) {
-  box-shadow: 0 14px 32px #d8b87938, 0 6px 16px #00000050;
-  border-color: #f6e4bc;
+.atelier-btn--gold .orb-arrow {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  transition: transform .24s var(--ease-ui), opacity .2s ease;
 }
-.atelier-btn--gold:is(:hover, :focus-visible)::before {
-  opacity: .28;
+.atelier-btn--gold .orb-arrow--clone {
+  transform: translateX(-140%);
+  opacity: 0;
 }
-.atelier-btn--gold:is(:hover, :focus-visible) .btn-orb {
-  transform: scale(1.07);
-  background: #0f100d;
-  color: #fff2cf;
+.atelier-btn--gold:active:not(:disabled) {
+  transform: scale(.98);
 }
-.atelier-btn--gold:is(:hover, :focus-visible) .btn-orb svg {
-  transform: translateX(2.5px);
+@media (hover: hover) and (pointer: fine) {
+  .atelier-btn--gold:hover,
+  .atelier-btn--gold:focus-visible {
+    color: #161712;
+    border-color: #f3dfb2;
+    box-shadow: 0 16px 34px rgba(216, 184, 121, .28), 0 6px 18px rgba(0, 0, 0, .48);
+  }
+  .atelier-btn--gold:hover::before,
+  .atelier-btn--gold:focus-visible::before {
+    border-color: rgba(22, 23, 18, .22);
+  }
+  .atelier-btn--gold:hover::after,
+  .atelier-btn--gold:focus-visible::after {
+    transform: scaleX(1);
+  }
+  .atelier-btn--gold:hover .btn-mark,
+  .atelier-btn--gold:focus-visible .btn-mark {
+    color: #161712;
+    transform: rotate(45deg);
+  }
+  .atelier-btn--gold:hover .btn-orb,
+  .atelier-btn--gold:focus-visible .btn-orb {
+    background: #161712;
+    border-color: #161712;
+    color: #f3dfb2;
+  }
+  .atelier-btn--gold:hover .orb-arrow--main,
+  .atelier-btn--gold:focus-visible .orb-arrow--main {
+    transform: translateX(140%);
+    opacity: 0;
+  }
+  .atelier-btn--gold:hover .orb-arrow--clone,
+  .atelier-btn--gold:focus-visible .orb-arrow--clone {
+    transform: translateX(0);
+    opacity: 1;
+  }
 }
 
 /* Variant 2: Obsidian Couture Curtain Reveal (Browse rentals) */
@@ -1792,5 +1877,170 @@ dialog.request-modal::backdrop {
 @media (max-width: 560px) {
   .acc-picker-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* === Couture Card Action Bar (View in 3D, Photos, RENT) === */
+.card .links {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.card .links .card-btn {
+  --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 7px 11px;
+  border-radius: 3px;
+  font: 600 .76rem/1 'DM Sans', Arial, sans-serif;
+  letter-spacing: .035em;
+  overflow: hidden;
+  isolation: isolate;
+  transition: transform .13s var(--ease-ui), border-color .2s ease, color .2s ease, background-color .2s ease, box-shadow .22s ease;
+}
+.card .links .card-btn:active {
+  transform: scale(.97);
+}
+.card .links .card-btn--3d,
+.card .links .card-btn--photos {
+  background: #faf7f0;
+  color: #26251f;
+  border: 1px solid #cfc6b4;
+}
+.card .links .card-btn--3d::after,
+.card .links .card-btn--photos::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #b58d3e, #e2c583);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform .22s var(--ease-ui);
+}
+.card .links .card-btn-icon {
+  width: 14px;
+  height: 14px;
+  color: #7c622c;
+  flex-shrink: 0;
+  transition: transform .26s var(--ease-ui), color .2s ease;
+}
+.card .links .card-btn--rent {
+  margin-left: auto;
+  padding: 7px 14px;
+  background: #181916;
+  color: #f3dfb2;
+  border: 1px solid #181916;
+  letter-spacing: .11em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 12px rgba(24, 25, 22, .16);
+}
+.card .links .card-btn--rent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(125deg, #ecd39b 0%, #d4af64 100%);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform .24s var(--ease-ui);
+}
+.card .links .card-btn--rent .rent-label,
+.card .links .card-btn--rent .rent-arrow {
+  position: relative;
+  z-index: 1;
+}
+.card .links .card-btn--rent .rent-arrow {
+  width: 13px;
+  height: 13px;
+  transition: transform .22s var(--ease-ui);
+}
+@media (hover: hover) and (pointer: fine) {
+  .card .links .card-btn:hover,
+  .card .links .card-btn:focus-visible {
+    box-shadow: none;
+    translate: none;
+  }
+  .card .links .card-btn--3d:hover,
+  .card .links .card-btn--3d:focus-visible,
+  .card .links .card-btn--photos:hover,
+  .card .links .card-btn--photos:focus-visible {
+    background: #fffdf8;
+    border-color: #a88d58;
+    color: #161712;
+    box-shadow: 0 5px 14px rgba(24, 25, 22, .08);
+  }
+  .card .links .card-btn--3d:hover::after,
+  .card .links .card-btn--3d:focus-visible::after,
+  .card .links .card-btn--photos:hover::after,
+  .card .links .card-btn--photos:focus-visible::after {
+    transform: scaleX(1);
+  }
+  .card .links .card-btn--3d:hover .card-btn-icon,
+  .card .links .card-btn--3d:focus-visible .card-btn-icon {
+    color: #181916;
+    transform: rotate(180deg);
+  }
+  .card .links .card-btn--photos:hover .card-btn-icon,
+  .card .links .card-btn--photos:focus-visible .card-btn-icon {
+    color: #181916;
+    transform: scale(1.12);
+  }
+  .card .links .card-btn--rent:hover,
+  .card .links .card-btn--rent:focus-visible {
+    color: #161712;
+    border-color: #b79248;
+    box-shadow: 0 8px 18px rgba(145, 113, 48, .26);
+  }
+  .card .links .card-btn--rent:hover::after,
+  .card .links .card-btn--rent:focus-visible::after {
+    transform: scaleX(1);
+  }
+  .card .links .card-btn--rent:hover .rent-arrow,
+  .card .links .card-btn--rent:focus-visible .rent-arrow {
+    transform: translateX(3px);
+  }
+}
+@media (max-width: 650px) {
+  .card .links {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .card .links .card-btn {
+    padding: 7px 8px;
+    font-size: .73rem;
+  }
+  .card .links .card-btn--rent {
+    grid-column: 1 / -1;
+    margin-left: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atelier-btn--gold,
+  .atelier-btn--gold::after,
+  .atelier-btn--gold .btn-mark,
+  .atelier-btn--gold .orb-arrow,
+  .card .links .card-btn,
+  .card .links .card-btn::after,
+  .card .links .card-btn-icon,
+  .card .links .card-btn--rent .rent-arrow {
+    transition: none !important;
+  }
+  .atelier-btn--gold:hover .orb-arrow--main,
+  .atelier-btn--gold:hover .orb-arrow--clone {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .atelier-btn--gold .orb-arrow--clone {
+    display: none;
   }
 }

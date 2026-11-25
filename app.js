@@ -414,21 +414,69 @@ function setupSlideConfirm(form,onConfirm){
   return {reset};
 }
 
-function updateGuestCaption(){
-  const input=$('#makeup-guests'),caption=$('#guest-caption');
-  if(!input||!caption)return;
-  const n=Math.max(1,Math.min(99,parseInt(input.value,10)||1));
-  caption.textContent=n===1?'Solo makeup session':n===2?'Duo session · 2 people':`Group session · ${n} people`;
+let makeupOccasion='',makeupService='';
+function fmtClockTime(hhmm){
+  if(!hhmm||!hhmm.includes(':'))return '';
+  const [h,m]=hhmm.split(':').map(Number);
+  const ap=h>=12?'PM':'AM';
+  const h12=((h+11)%12)+1;
+  return `${h12}:${String(m).padStart(2,'0')} ${ap}`;
 }
+function buildMakeupMetaLine(){
+  const parts=[];
+  if(makeupOccasion)parts.push(`Occasion: ${makeupOccasion}`);
+  if(makeupService)parts.push(`Service: ${makeupService}`);
+  const readyBy=$('#makeup-ready-by')?.value;
+  if(readyBy)parts.push(`Ready by: ${fmtClockTime(readyBy)}`);
+  const lookRef=$('#makeup-look-ref')?.value;
+  if(lookRef)parts.push(`Reference: ${lookRef}`);
+  if($('#makeup-outfit-tie')?.checked)parts.push('Also renting a KCreation outfit');
+  return parts;
+}
+function updateMakeupSummary(){
+  const input=$('#makeup-guests'),caption=$('#guest-caption'),hint=$('#ready-by-hint'),line=$('#makeup-summary-line');
+  const n=Math.max(1,Math.min(99,parseInt(input?.value,10)||1));
+  const sessionLabel=n===1?'Solo makeup session':n===2?'Duo session · 2 people':`Group session · ${n} people`;
+  if(caption)caption.textContent=sessionLabel;
+  if(hint){
+    hint.textContent=n>=2
+      ?'Recommended for groups so Kian can plan call time'
+      :'When you need to be ready for the event';
+  }
+  if(line){
+    const meta=buildMakeupMetaLine();
+    line.textContent=[sessionLabel,...meta].join(' · ');
+  }
+}
+function updateGuestCaption(){updateMakeupSummary()}
+document.querySelectorAll('#makeup-occasion-chips .choice-chip').forEach(btn=>{
+  btn.onclick=()=>{
+    const next=makeupOccasion===btn.dataset.occasion?'':btn.dataset.occasion;
+    makeupOccasion=next;
+    document.querySelectorAll('#makeup-occasion-chips .choice-chip').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.occasion===makeupOccasion)));
+    updateMakeupSummary();
+  };
+});
+document.querySelectorAll('#makeup-service-chips .choice-chip').forEach(btn=>{
+  btn.onclick=()=>{
+    const next=makeupService===btn.dataset.service?'':btn.dataset.service;
+    makeupService=next;
+    document.querySelectorAll('#makeup-service-chips .choice-chip').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.service===makeupService)));
+    updateMakeupSummary();
+  };
+});
+$('#makeup-ready-by')?.addEventListener('input',updateMakeupSummary);
+$('#makeup-look-ref')?.addEventListener('change',updateMakeupSummary);
+$('#makeup-outfit-tie')?.addEventListener('change',updateMakeupSummary);
 document.querySelectorAll('.guest-stepper .stepper-btn').forEach(btn=>{
   btn.onclick=()=>{
     const input=$('#makeup-guests');
     const next=Math.max(1,Math.min(99,(parseInt(input.value,10)||1)+Number(btn.dataset.step)));
     input.value=String(next);
-    updateGuestCaption();
+    updateMakeupSummary();
   };
 });
-$('#makeup-guests')?.addEventListener('input',updateGuestCaption);
+$('#makeup-guests')?.addEventListener('input',updateMakeupSummary);
 
 let rentalSlider,makeupSlider;
 function openBooking(item){
@@ -454,7 +502,11 @@ function openBooking(item){
 $('#booking').oninput=e=>{if(e.target?.closest('#acc-picker-grid'))return;const f=$('#booking');f.end.min=f.start.value||today();f.event.min=f.start.value||today();f.event.max=f.end.value;showReservedDates();renderAccessoryPicker();updateReturnDueNote();$('#bookStatus').textContent=''};
 function openMakeupBooking(){
   const f=$('#makeup-form');f.reset();f.elements.slot.min=today()+'T00:00';
-  updateGuestCaption();
+  makeupOccasion='';makeupService='';
+  document.querySelectorAll('#makeup-occasion-chips .choice-chip, #makeup-service-chips .choice-chip').forEach(b=>b.setAttribute('aria-pressed','false'));
+  const badge=$('#makeupBadge');if(badge)badge.textContent='Makeup request';
+  const sumPill=$('#makeup-summary-status');if(sumPill){sumPill.textContent='Pending Kian’s confirmation';sumPill.dataset.state='draft'}
+  updateMakeupSummary();
   $('#makeup-status').textContent='';
   makeupSlider?.reset();
   $('#makeup-dialog').showModal();
@@ -522,7 +574,15 @@ rentalSlider=setupSlideConfirm($('#booking'),()=>{
     refreshAvailability();
   });
 });
-makeupSlider=setupSlideConfirm($('#makeup-form'),()=>postForm($('#makeup-form'),'appointment','#makeup-status',()=>({})));
+makeupSlider=setupSlideConfirm($('#makeup-form'),()=>postForm($('#makeup-form'),'appointment','#makeup-status',()=>{
+  const rawNote=($('#makeup-form').elements.message.value||'').trim();
+  const meta=buildMakeupMetaLine();
+  const composed=meta.length?(rawNote?meta.join(' · ')+'\n'+rawNote:meta.join(' · ')):rawNote;
+  return {message:composed.slice(0,1000)};
+},()=>{
+  const badge=$('#makeupBadge');if(badge)badge.textContent='Appointment Request Sent';
+  const sumPill=$('#makeup-summary-status');if(sumPill){sumPill.textContent='Appointment Request Sent';sumPill.dataset.state='received'}
+}));
 document.querySelectorAll('dialog .close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 const comparison=$('#comparison'),wipe=$('#wipe');
 function split(value){

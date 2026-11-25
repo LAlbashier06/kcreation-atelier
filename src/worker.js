@@ -537,7 +537,7 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
         <p style="margin:0 0 8px;"><strong>Client:</strong> ${escapeHtml(row.name)}</p>
         <p style="margin:0 0 8px;"><strong>Contact:</strong> ${escapeHtml(row.contact)}</p>
         <p style="margin:0 0 8px;"><strong>Schedule:</strong> ${escapeHtml(scheduleLine)}</p>
-        ${row.message ? `<p style="margin:0 0 12px;"><strong>Notes:</strong> ${escapeHtml(row.message)}</p>` : ''}
+        ${row.message ? `<p style="margin:0 0 12px;"><strong>Notes:</strong> ${escapeHtml(row.message).replace(/\n/g, '<br>')}</p>` : ''}
         ${isRental ? `<p style="margin:12px 0;padding:10px 12px;background:#fef5e4;border:1px solid #edd29a;border-radius:6px;font-size:13px;"><strong>Payment reminder:</strong> Down payment (₱500) and refundable security deposit (₱1,000) are unverified until you confirm receipt.</p>` : ''}
         <a href="${escapeHtml(deskUrl)}" style="display:inline-block;margin-top:8px;padding:10px 18px;background:#181916;color:#f6f2e9;text-decoration:none;border-radius:6px;font-weight:bold;">Open Studio Desk</a>
       </div>

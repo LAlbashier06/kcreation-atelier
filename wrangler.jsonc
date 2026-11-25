@@ -12,8 +12,7 @@
       "/availability",
       "/request",
       "/appointment",
-      "/owner",
-      "/owner/*"
+      "/owner/bookings"
     ]
   },
   "d1_databases": [

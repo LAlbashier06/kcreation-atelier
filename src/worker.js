@@ -500,15 +500,6 @@ export default {
       return json(200, results);
     }
 
-    // Serve Studio Desk cleanly at /owner
-    if ((request.method === 'GET' || request.method === 'HEAD') && (pathname === '/owner' || pathname === '/owner/')) {
-      const assetReq = new Request(new URL('/owner.html', url.origin), request);
-      const assetRes = await env.ASSETS.fetch(assetReq);
-      const res = new Response(assetRes.body, assetRes);
-      res.headers.set('Cache-Control', 'no-store');
-      return res;
-    }
-
     // Owner API: GET /owner/bookings
     if (request.method === 'GET' && pathname === '/owner/bookings') {
       if (!(await isAuthorizedOwner(request, env))) {

@@ -641,7 +641,8 @@ function renderSchedule() {
     </div>
     <div class="toolbar-actions">
       <button type="button" class="btn-secondary" id="cal-today-btn">Today</button>
-      <button type="button" class="btn-primary" id="cal-add-btn">Log booking</button>
+      <button type="button" class="btn-secondary" id="cal-add-makeup-btn">Log makeup</button>
+      <button type="button" class="btn-primary" id="cal-add-btn">Log rental</button>
     </div>
   `;
   toolbar.querySelectorAll('[data-smode]').forEach(b => b.onclick = () => { scheduleMode = b.dataset.smode; render(); });
@@ -652,6 +653,7 @@ function renderSchedule() {
     render();
   };
   toolbar.querySelector('#cal-add-btn').onclick = () => openNewDialog('rental');
+  toolbar.querySelector('#cal-add-makeup-btn').onclick = () => openNewDialog('makeup');
 
   const openRows = allRows().filter(r => (r.confirmed === 0 || r.confirmed === 1) && matchesSearch(r, q));
 
@@ -1471,6 +1473,20 @@ function setNewDialogKind(kind) {
   const mFields = $('#makeup-fields');
   rFields.hidden = rFields.disabled = !rental;
   mFields.hidden = mFields.disabled = rental;
+  $('#editor-title').textContent = rental ? 'Log rental' : 'Log makeup appointment';
+  saveBtn.textContent = rental ? 'Save confirmed rental' : 'Save confirmed makeup';
+  const notesLabel = $('#new-notes-label');
+  const notesInput = $('#new-notes-input');
+  if (notesLabel) {
+    notesLabel.innerHTML = rental
+      ? 'Notes or measurements <small>(optional)</small>'
+      : 'Occasion, look, or location notes <small>(optional)</small>';
+  }
+  if (notesInput) {
+    notesInput.placeholder = rental
+      ? 'Fitting sizes, styling details, pickup notes'
+      : 'Event type, look inspiration, home service address';
+  }
 }
 
 function updateNewBalancePreview() {
@@ -1482,9 +1498,17 @@ function updateNewBalancePreview() {
     : `Down payment: ${peso(DOWN_PAYMENT)} · Remaining balance: Uncalculated · Refundable deposit (separate): ${peso(SECURITY_DEPOSIT)}`;
 }
 
-function openNewDialog(kind = 'rental', preselectItemId = null) {
+function openNewDialog(kind = 'rental', preselectItemId = null, { allowSwitch = false } = {}) {
   form.reset();
   newAccSet.clear();
+  const kindSwitch = $('#new-kind-switch');
+  if (kindSwitch) kindSwitch.hidden = !allowSwitch;
+  const accBody = $('#new-acc-body');
+  const accToggle = $('#new-acc-toggle');
+  if (accBody && accToggle) {
+    accBody.hidden = false;
+    accToggle.setAttribute('aria-expanded', 'true');
+  }
   setNewDialogKind(kind);
   const day = manilaToday();
   form.elements.booked_on.value = day;
@@ -1565,7 +1589,7 @@ async function refresh(forceRender = false) {
 // Wire controls
 $$('[data-new-kind]').forEach(b => b.onclick = () => setNewDialogKind(b.dataset.newKind));
 $$('[data-add]').forEach(b => b.onclick = () => openNewDialog(b.dataset.add));
-$('#mobile-add-btn').onclick = () => openNewDialog('rental');
+$('#mobile-add-btn').onclick = () => openNewDialog('rental', null, { allowSwitch: true });
 $$('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
 
 $$('[data-telemetry]').forEach(btn => {

@@ -220,7 +220,7 @@
           <label class="field"><span>Customer name</span><input name="name" required maxlength="100" placeholder="Full name"></label>
         </div>
         <label class="field"><span>Phone, email, or chat handle</span><input name="contact" required maxlength="160" placeholder="09XX / Messenger / Email"></label>
-        <label class="field"><span>Notes or measurements <small>(optional)</small></span><textarea name="message" maxlength="1000" placeholder="Fitting sizes, paired accessories, pickup notes"></textarea></label>
+        <label class="field"><span id="new-notes-label">Notes or measurements <small>(optional)</small></span><textarea name="message" id="new-notes-input" maxlength="1000" placeholder="Fitting sizes, styling details, pickup notes"></textarea></label>
       </fieldset>
 
       <fieldset id="rental-fields" class="form-group">
@@ -289,6 +289,6 @@
   <!-- Inspector Mobile Backdrop -->
   <div class="inspector-scrim" id="inspector-scrim" hidden></div>
 
-  <script type="module" src="/owner.js?v=desk-7"></script>
+  <script type="module" src="/owner.js?v=desk-8"></script>
 </body>
 </html>

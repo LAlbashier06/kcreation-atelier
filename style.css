@@ -449,13 +449,14 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
   }
   nav {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: 10px;
+    gap: 6px 8px;
     padding-top: 8px;
     border-top: 1px solid #ffffff1c;
   }
   nav a {
-    font-size: .78rem;
+    font-size: .72rem;
     white-space: nowrap;
   }
 }
@@ -2308,4 +2309,13 @@ dialog.request-modal::backdrop {
   font-size: .82rem;
   line-height: 1.5;
   color: #45433a;
+}
+@media (max-width: 480px) {
+  .status-result-dl > div {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .status-result-dl dd {
+    text-align: left;
+  }
 }

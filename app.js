@@ -698,7 +698,7 @@ function film(n){mode(true);const num=String(n).padStart(2,'0'),v=$('#player');v
   wipe.value=50;split(50);
   buttons($('#playlist'),Array.from({length:10},(_,i)=>String(i+1).padStart(2,'0')),num,x=>film(Number(x)));
   for(const b of $('#playlist').children){
-    const thumbnail=new Image();thumbnail.loading='lazy';thumbnail.alt='';thumbnail.src='assets/film'+Number(b.textContent)+'.jpg';
+    const thumbnail=new Image();thumbnail.decoding='async';thumbnail.alt='';thumbnail.src='assets/film'+Number(b.textContent)+'.jpg';
     b.setAttribute('aria-label','Makeup film '+b.textContent);b.prepend(thumbnail);
   }
 }

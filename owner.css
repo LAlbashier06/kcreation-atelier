@@ -1661,3 +1661,84 @@ button:disabled { opacity: .55; cursor: wait; }
     transition: none !important;
   }
 }
+
+/* === 1-Tap Client Notify Hub (SMS, Email, Messenger, FB Page) === */
+.notify-banner {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #fef5df;
+  border: 1px solid #e7ca88;
+  color: #5b3e0d;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.notify-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.notify-tab {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: .74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.notify-tab[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--gold);
+}
+.notify-preview {
+  width: 100%;
+  min-height: 82px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-size: .77rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+.channel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.channel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 35px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: .76rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color .14s ease, background-color .14s ease;
+}
+.channel-btn:hover {
+  border-color: var(--gold-strong);
+  background: #fcfaf4;
+}
+.channel-btn--primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--gold);
+}
+.channel-btn--primary:hover {
+  background: #272921;
+  border-color: #272921;
+}
+.channel-btn--full {
+  grid-column: 1 / -1;
+}

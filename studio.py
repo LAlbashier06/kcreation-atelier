@@ -2,6 +2,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 import argparse, json, os, re, secrets, sqlite3, threading, webbrowser
 
 ROOT = Path(__file__).resolve().parent
@@ -446,6 +447,83 @@ def availability():
         return out
 
 
+def booking_ref(kind, number):
+    return f"KC-{'R' if kind == 'rental' else 'M'}{number}"
+
+
+def normalize_contact_token(value):
+    return re.sub(r'[^a-z0-9]+', '', (value or '').lower())
+
+
+def verify_contact_match(stored_contact, provided):
+    a = normalize_contact_token(stored_contact)
+    b = normalize_contact_token(provided)
+    if not a or len(b) < 4:
+        return False
+    return a == b or a.endswith(b)
+
+
+def lookup_booking_status(ref_raw, verify_raw):
+    m = re.fullmatch(r'\s*(?:KC-)?([RM])-?(\d{1,10})\s*', (ref_raw or '').upper())
+    if not m:
+        raise ValueError('Enter a valid booking reference like KC-R2 or KC-M1.')
+    kind = 'rental' if m[1] == 'R' else 'makeup'
+    number = int(m[2])
+    if number <= 0:
+        raise ValueError('Enter a valid booking reference like KC-R2 or KC-M1.')
+    table = TABLES[kind]
+    with closing(connect()) as db:
+        if kind == 'makeup':
+            row = db.execute(f'SELECT *, {MAKEUP_END} AS estimated_end FROM appointments WHERE id=?', (number,)).fetchone()
+        else:
+            row = db.execute('SELECT * FROM requests WHERE id=?', (number,)).fetchone()
+    if not row or not verify_contact_match(row['contact'], verify_raw):
+        raise ValueError('No matching booking found. Double-check your reference code and the last 4 digits/characters of your contact.')
+    row = dict(row)
+    code_map = {0: 'pending', 1: 'confirmed', 2: 'returned', -1: 'cancelled', -2: 'declined'}
+    status_code = code_map.get(row['confirmed'], 'pending')
+    if kind == 'rental':
+        label_map = {
+            'pending': 'Rental Request Received',
+            'confirmed': 'Booking Confirmed',
+            'returned': 'Returned',
+            'cancelled': 'Booking Cancelled',
+            'declined': 'Request Declined',
+        }
+        acc_ids = stored_accessories(row.get('accessories'), exclude_item=row['item'])
+        return {
+            'ref': booking_ref('rental', number),
+            'kind': 'rental',
+            'status_code': status_code,
+            'status_label': label_map[status_code],
+            'piece': CATALOG[row['item']][1] if row['item'] in CATALOG else row['item'],
+            'size': row['size'],
+            'accessories': [CATALOG[a][1] for a in acc_ids if a in CATALOG],
+            'start': row['start'],
+            'end': row['end'],
+            'event': row['event'] or '',
+            'rental_price': row['rental_price'],
+            'down_payment_status': row['down_payment_status'],
+            'deposit_status': row['deposit_status'],
+            'handed_over': bool(row['handed_over']),
+        }
+    label_map = {
+        'pending': 'Pending Confirmation',
+        'confirmed': 'Appointment Confirmed',
+        'cancelled': 'Appointment Cancelled',
+        'declined': 'Request Declined',
+    }
+    return {
+        'ref': booking_ref('makeup', number),
+        'kind': 'makeup',
+        'status_code': status_code,
+        'status_label': label_map[status_code],
+        'guests': row['guests'],
+        'slot': row['slot'],
+        'until': row['until'] or row['estimated_end'],
+    }
+
+
 def owner_records():
     with closing(connect()) as db:
         rentals = []
@@ -473,9 +551,17 @@ class Site(SimpleHTTPRequestHandler):
         return secrets.compare_digest(key, ('Bearer '+OWNER_KEY).encode())
 
     def do_GET(self):
-        path=self.path.partition('?')[0]
+        parsed = urlsplit(self.path)
+        path = parsed.path
         if path=='/availability':
             self.reply(200,availability())
+        elif path=='/status':
+            qs = parse_qs(parsed.query)
+            try:
+                info = lookup_booking_status(qs.get('ref', [''])[0], qs.get('verify', [''])[0])
+                self.reply(200, info)
+            except ValueError as e:
+                self.reply(404, {'message': str(e)})
         elif path=='/owner/bookings':
             if not self.has_owner_key():
                 msg = 'Incorrect owner passcode. Please try again.' if self.headers.get('Authorization') else 'Sign in with your Studio Desk passcode to continue.'
@@ -523,12 +609,15 @@ class Site(SimpleHTTPRequestHandler):
         except (ValueError, UnicodeError, OverflowError) as e:
             return self.reply(400,{'message':str(e)})
         if self.path=='/request':
+            ref = booking_ref('rental', number)
             return self.reply(201,{
                 'id':number,
+                'ref':ref,
                 'status_label':'Rental Request Received',
-                'message':f'Rental Request Received (#{number}). Saved in this preview. Kian will review availability, verify any deposit separately, and confirm your booking.',
+                'message':f'Rental Request Received ({ref}). Saved in this preview. Kian will review availability, verify any deposit separately, and confirm your booking.',
             })
-        self.reply(201,{'id':number,'message':f'Request #{number} saved in this preview. Confirmation is pending.'})
+        ref = booking_ref('makeup', number)
+        self.reply(201,{'id':number,'ref':ref,'message':f'Request {ref} saved in this preview. Confirmation is pending.'})
 
     def update_owner_booking(self, payload):
         if isinstance(payload, dict) and payload.get('action') == 'test_email':

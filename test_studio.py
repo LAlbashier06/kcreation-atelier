@@ -276,4 +276,34 @@ class CalendarTest(unittest.TestCase):
         self.assertEqual(len(remaining), 1)
         self.assertEqual(remaining[0]['item'], 'acc3')
         self.assertIsNone(remaining[0]['bundled_with'])
+
+    def test_private_booking_status_lookup(self):
+        day = lambda n: (self.day+timedelta(days=n)).isoformat()
+        rid = self.request(item='modern7', size='L', start=0, end=2, event=day(1),
+                           contact='0917-555-8294', message='Private fitting note', accessories=['acc1'])
+        # Wrong contact or too short (<4 chars) must fail (no snooping)
+        with self.assertRaises(ValueError):
+            studio.lookup_booking_status(f'KC-R{rid}', '9999')
+        with self.assertRaises(ValueError):
+            studio.lookup_booking_status(f'KC-R{rid}', '294')
+        # Valid last 4 digits returns pending summary without leaking raw contact/notes
+        pending = studio.lookup_booking_status(f'KC-R{rid}', '8294')
+        self.assertEqual(pending['ref'], f'KC-R{rid}')
+        self.assertEqual(pending['status_code'], 'pending')
+        self.assertEqual(pending['status_label'], 'Rental Request Received')
+        self.assertEqual(pending['accessories'], ['Gilded laurel headpiece'])
+        self.assertNotIn('contact', pending)
+        self.assertNotIn('message', pending)
+        # Confirming updates live status
+        studio.confirm(rid, dict(start=day(0), end=day(2), event=day(1), down_payment_status='received', deposit_status='received'))
+        confirmed = studio.lookup_booking_status(f'kc-r{rid}', '0917 555 8294')
+        self.assertEqual(confirmed['status_code'], 'confirmed')
+        self.assertEqual(confirmed['status_label'], 'Booking Confirmed')
+        self.assertEqual(confirmed['down_payment_status'], 'received')
+        # Makeup status & decline flow
+        mid = studio.save_appointment(dict(slot=day(2)+'T09:00', name='Mina', contact='mina@example.com', message='Soft glam', guests='2'))
+        studio.close_booking('makeup', mid, 'cancel')
+        declined = studio.lookup_booking_status(f'KC-M{mid}', 'example.com')
+        self.assertEqual(declined['status_code'], 'declined')
+        self.assertEqual(declined['status_label'], 'Request Declined')
 if __name__=='__main__':unittest.main()

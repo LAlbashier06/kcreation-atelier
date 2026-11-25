@@ -495,6 +495,7 @@ function openBooking(item){
   updateReturnDueNote();
   configureDepositQr();
   $('#bookStatus').textContent='';
+  $('#rent-ref-box').hidden=true;
   rentalSlider?.reset();
   $('#rent').showModal();
   requestAnimationFrame(()=>rentalSlider?.reset());
@@ -508,6 +509,7 @@ function openMakeupBooking(){
   const sumPill=$('#makeup-summary-status');if(sumPill){sumPill.textContent='Pending Kian’s confirmation';sumPill.dataset.state='draft'}
   updateMakeupSummary();
   $('#makeup-status').textContent='';
+  $('#makeup-ref-box').hidden=true;
   makeupSlider?.reset();
   $('#makeup-dialog').showModal();
   requestAnimationFrame(()=>makeupSlider?.reset());
@@ -560,6 +562,19 @@ async function postForm(form,endpoint,status,extra,onSuccess){
     return false;
   }
 }
+function showRefReceipt(prefix,ref,contactVal){
+  const box=$(`#${prefix}-ref-box`),codeEl=$(`#${prefix}-ref-code`),copyBtn=$(`#${prefix}-copy-ref`),checkBtn=$(`#${prefix}-check-ref`);
+  if(!box||!codeEl||!ref)return;
+  codeEl.textContent=ref;
+  box.hidden=false;
+  copyBtn.onclick=async()=>{
+    try{await navigator.clipboard.writeText(ref);copyBtn.textContent='Copied!';setTimeout(()=>{copyBtn.textContent='Copy code'},1800)}catch{}
+  };
+  checkBtn.onclick=()=>{
+    box.closest('dialog')?.close();
+    openStatusDialog(ref,contactVal||'');
+  };
+}
 rentalSlider=setupSlideConfirm($('#booking'),()=>{
   const f=$('#booking');
   const mainConflict=selected?itemAvailInfo(selected[0]).conflictFor(f.start.value,f.end.value):null;
@@ -571,6 +586,7 @@ rentalSlider=setupSlideConfirm($('#booking'),()=>{
     const label=data.status_label||'Rental Request Received';
     $('#rentBadge').textContent=label;
     const pill=$('#summary-status');pill.textContent=label;pill.dataset.state='received';
+    if(data.ref)showRefReceipt('rent',data.ref,f.elements.contact.value);
     refreshAvailability();
   });
 });
@@ -579,10 +595,80 @@ makeupSlider=setupSlideConfirm($('#makeup-form'),()=>postForm($('#makeup-form'),
   const meta=buildMakeupMetaLine();
   const composed=meta.length?(rawNote?meta.join(' · ')+'\n'+rawNote:meta.join(' · ')):rawNote;
   return {message:composed.slice(0,1000)};
-},()=>{
+},data=>{
   const badge=$('#makeupBadge');if(badge)badge.textContent='Appointment Request Sent';
   const sumPill=$('#makeup-summary-status');if(sumPill){sumPill.textContent='Appointment Request Sent';sumPill.dataset.state='received'}
+  if(data.ref)showRefReceipt('makeup',data.ref,$('#makeup-form').elements.contact.value);
 }));
+
+function fmtStatusDateTime(slot){
+  if(!slot||!slot.includes('T'))return fmtDate(slot);
+  const [d,t]=slot.split('T');
+  return `${fmtDate(d)}, ${fmtClockTime(t)}`;
+}
+function renderStatusResult(info){
+  const box=$('#status-result');
+  box.replaceChildren();
+  const top=document.createElement('div');top.className='status-result-top';
+  const title=document.createElement('h3');
+  title.textContent=info.kind==='rental'?`${info.ref} · ${info.piece}`:`${info.ref} · Makeup (${info.guests} ${info.guests===1?'person':'people'})`;
+  const badge=document.createElement('span');badge.className='status-badge-live';badge.dataset.code=info.status_code;badge.textContent=info.status_label;
+  top.append(title,badge);
+  const dl=document.createElement('dl');dl.className='status-result-dl';
+  const addRow=(k,v)=>{const div=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=v;div.append(dt,dd);dl.append(div)};
+  if(info.kind==='rental'){
+    addRow('Size',info.size==='One size'?info.size:'Size '+info.size);
+    addRow('Rental dates',`${fmtDate(info.start)} to ${fmtDate(info.end)}${info.event?' (Event '+fmtDate(info.event)+')':''}`);
+    if(info.accessories?.length)addRow('Included accessories',info.accessories.join(', '));
+    if(info.rental_price)addRow('Rental price',`${peso(info.rental_price)} (bal. ${peso(Math.max(0,info.rental_price-DOWN_PAYMENT))})`);
+    addRow('Down payment (₱500)',info.down_payment_status==='received'?'Verified received':'Pending verification');
+    addRow('Security deposit (₱1,000)',info.deposit_status==='received'?'Verified held':info.deposit_status==='returned'?'Returned':'Pending verification');
+  }else{
+    addRow('Party size',`${info.guests} ${info.guests===1?'person':'people'}`);
+    addRow('Requested time',`${fmtStatusDateTime(info.slot)}${info.status_code==='confirmed'&&info.until?' to '+fmtClockTime(info.until.split('T')[1]):''}`);
+  }
+  const note=document.createElement('p');note.className='status-next-note';
+  const msgMap={
+    pending:'Kian has received your request and will message you once availability is reviewed.',
+    confirmed:info.kind==='rental'?'Your booking is confirmed. Please return all items within 3 calendar days after your event.':'Your makeup appointment is confirmed. Reach out to Kian anytime for look or timing updates.',
+    returned:'All rented items have been marked returned. Thank you for choosing KCreation!',
+    declined:'This request could not be accommodated for those dates or times. Feel free to request another open date or message Kian.',
+    cancelled:'This booking has been cancelled. Message Kian if you would like to reschedule.',
+  };
+  note.textContent=msgMap[info.status_code]||'';
+  box.append(top,dl,note);
+  box.hidden=false;
+}
+function openStatusDialog(prefillRef='',prefillVerify=''){
+  const dlg=$('#status-dialog'),refIn=$('#status-ref-input'),verIn=$('#status-verify-input');
+  $('#status-error').textContent='';
+  $('#status-result').hidden=true;
+  if(prefillRef)refIn.value=prefillRef;
+  if(prefillVerify)verIn.value=prefillVerify;
+  dlg.showModal();
+  if(prefillRef&&prefillVerify){$('#status-form').requestSubmit()}
+  else if(prefillRef){verIn.focus()}
+  else{refIn.focus()}
+}
+document.querySelectorAll('[data-open-status]').forEach(el=>el.addEventListener('click',e=>{e.preventDefault();openStatusDialog()}));
+$('#status-form')?.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const btn=$('#status-submit-btn'),errEl=$('#status-error'),resEl=$('#status-result');
+  const ref=$('#status-ref-input').value.trim(),verify=$('#status-verify-input').value.trim();
+  errEl.textContent='';resEl.hidden=true;btn.disabled=true;btn.textContent='Checking…';
+  try{
+    const res=await fetch(`status?ref=${encodeURIComponent(ref)}&verify=${encodeURIComponent(verify)}`,{cache:'no-store'});
+    const data=await res.json();
+    if(!res.ok){errEl.textContent=data.message||'No matching booking found.';return}
+    renderStatusResult(data);
+  }catch{
+    errEl.textContent='Could not check status right now. Please try again.';
+  }finally{
+    btn.disabled=false;btn.textContent='Check live status';
+  }
+});
+const checkParam=new URLSearchParams(location.search).get('check');
+if(checkParam){requestAnimationFrame(()=>openStatusDialog(checkParam))}
 document.querySelectorAll('dialog .close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 const comparison=$('#comparison'),wipe=$('#wipe');
 function split(value){

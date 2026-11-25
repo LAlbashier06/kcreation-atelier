@@ -2193,3 +2193,119 @@ dialog.request-modal::backdrop {
     transition: none !important;
   }
 }
+
+/* === Booking Reference Receipt & Live Status Checker === */
+.ref-receipt:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #181916;
+  color: #f6efe0;
+  border: 1px solid #b59148;
+}
+.ref-receipt small {
+  display: block;
+  font-size: .68rem;
+  letter-spacing: .1em;
+  color: #d8b879;
+}
+.ref-receipt strong {
+  font-size: 1.15rem;
+  letter-spacing: .04em;
+  color: #fff8e8;
+}
+.ref-receipt-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ref-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #d8b879;
+  background: #d8b879;
+  color: #161712;
+  font-size: .78rem;
+  font-weight: 700;
+}
+.ref-btn--ghost {
+  background: transparent;
+  color: #f3dfb2;
+  border-color: #d8b87980;
+}
+.status-check-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid #181916;
+  background: #181916;
+  color: #f3dfb2;
+  font: 600 .88rem/1 var(--form-font, 'DM Sans', Arial, sans-serif);
+  transition: background-color .16s ease, color .16s ease;
+}
+.status-check-btn:hover {
+  background: #272921;
+}
+.status-result-card:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  padding: 15px 16px;
+  border-radius: 9px;
+  border: 1px solid #ded8c9;
+  background: #fbf8f0;
+}
+.status-result-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.status-result-top h3 {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  font-family: var(--form-font, 'DM Sans', Arial, sans-serif);
+  color: #181916;
+}
+.status-badge-live {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+.status-badge-live[data-code="confirmed"] { background: #e3f5ea; color: #166534; border: 1px solid #a7e0bd; }
+.status-badge-live[data-code="pending"] { background: #fef5df; color: #855210; border: 1px solid #ecd08d; }
+.status-badge-live[data-code="returned"] { background: #e6f2f5; color: #155e75; border: 1px solid #a8d4df; }
+.status-badge-live[data-code="declined"],
+.status-badge-live[data-code="cancelled"] { background: #fdecec; color: #991b1b; border: 1px solid #f3b7b7; }
+.status-result-dl {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid #e4dfd3;
+  border-bottom: 1px solid #e4dfd3;
+  padding: 9px 0;
+  font-size: .84rem;
+}
+.status-result-dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.status-result-dl dt { color: #5b584d; }
+.status-result-dl dd { margin: 0; font-weight: 600; color: #181916; text-align: right; }
+.status-next-note {
+  margin: 0;
+  font-size: .82rem;
+  line-height: 1.5;
+  color: #45433a;
+}

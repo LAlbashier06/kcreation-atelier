@@ -72,6 +72,7 @@ let wardrobeCat = 'All';
 let archiveFilter = 'all';   // all | active | returned | cancelled | declined
 let searchQuery = '';
 let selectedRef = null;      // { kind, id }
+let notifyHint = null;       // { kind, id, mode, text }
 let inspectorEditFull = false;
 let inspectorDirty = false;
 let calMonth = null;         // { year, month } (0-indexed month)
@@ -303,11 +304,15 @@ function rowStatusPill(row, day = manilaToday()) {
   }
   return { cls: 'pill--confirmed', text: 'Confirmed' };
 }
+function bookingRefCode(row) {
+  return `KC-${row.kind === 'rental' ? 'R' : 'M'}${row.id}`;
+}
 function matchesSearch(row, q) {
   if (!q) return true;
   const accs = row.kind === 'rental' ? rowAccessories(row) : [];
   const hay = [
     '#' + row.id,
+    bookingRefCode(row),
     row.name,
     row.contact,
     row.message,
@@ -925,13 +930,24 @@ function renderArchive() {
 }
 
 // === RIGHT-HAND LIVE ATELIER INSPECTOR ===
+const KIAN_MESSENGER_URL = 'https://www.messenger.com/';
+const KIAN_FB_PAGE_INBOX_URL = 'https://business.facebook.com/latest/inbox/all';
+
+function statusLinkFor(row) {
+  return `${location.origin}/?check=${encodeURIComponent(bookingRefCode(row))}`;
+}
 function buildQuickReply(row, mode) {
   const first = (row.name || 'there').split(/\s+/)[0];
+  const ref = bookingRefCode(row);
+  const link = statusLinkFor(row);
   if (row.kind === 'makeup') {
     if (mode === 'confirm') {
-      return `Hi ${first}! Your KCreation makeup appointment for ${row.guests} ${row.guests === 1 ? 'person' : 'people'} on ${fmtDateTime(row.slot)} is confirmed. Message us anytime if you have look references or location updates.`;
+      return `Hi ${first}! Your KCreation makeup appointment (${ref}) for ${row.guests} ${row.guests === 1 ? 'person' : 'people'} on ${fmtDateTime(row.slot)} is confirmed. Check status anytime: ${link}`;
     }
-    return `Hi ${first}, quick reminder for your upcoming KCreation makeup session on ${fmtDateTime(row.slot)}. Looking forward to seeing you!`;
+    if (mode === 'decline') {
+      return `Hi ${first}, thank you for booking with KCreation (${ref}) for ${fmtDateTime(row.slot)}. Unfortunately that slot is unavailable right now. Message us if you would like to check another open time!`;
+    }
+    return `Hi ${first}, quick reminder for your upcoming KCreation makeup session (${ref}) on ${fmtDateTime(row.slot)}. Looking forward to seeing you!`;
   }
   const piece = pieceName(row);
   const accNames = accessoryNames(rowAccessories(row));
@@ -939,13 +955,29 @@ function buildQuickReply(row, mode) {
   const dates = `${fmtShortDate(row.start)} to ${fmtShortDate(row.end)}`;
   if (mode === 'confirm') {
     const pricePart = row.rental_price ? ` Rental price is ${peso(row.rental_price)} (remaining balance after ₱500 down payment: ${peso(Math.max(0, row.rental_price - DOWN_PAYMENT))}).` : '';
-    return `Hi ${first}! Your KCreation booking for ${pieceWithAcc} (${sizeLabel(row.size)}) on ${dates} is Booking Confirmed.${pricePart} Please remember all rented items are due within 3 calendar days after your event. Thank you!`;
+    return `Hi ${first}! Your KCreation booking (${ref}) for ${pieceWithAcc} (${sizeLabel(row.size)}) on ${dates} is Booking Confirmed.${pricePart} Please return all rented items within 3 calendar days after your event. Check live status: ${link}`;
+  }
+  if (mode === 'decline') {
+    return `Hi ${first}, thank you for requesting ${pieceWithAcc} from KCreation (${ref}, ${dates}). Unfortunately that piece is not available for those dates. Let us know if you would like to pick another outfit or open dates!`;
   }
   if (mode === 'gcash') {
-    return `Hi ${first}! We received your KCreation rental request for ${pieceWithAcc} (${dates}). To finalize your reservation, please send the ₱500 down payment and the separate ₱1,000 refundable security deposit via GCash/InstaPay (Recipient: ${CONFIRMED_RECIPIENT}) and send a screenshot of your receipt here so Kian can verify and confirm your booking.`;
+    return `Hi ${first}! We received your KCreation rental request (${ref}) for ${pieceWithAcc} (${dates}). To reserve your booking, please send the ₱500 down payment and separate ₱1,000 refundable security deposit via GCash/InstaPay (Recipient: ${CONFIRMED_RECIPIENT}) and send your receipt screenshot here so Kian can confirm. Track status: ${link}`;
   }
   const dueIso = row.event ? addDays(row.event, 3) : row.end;
-  return `Hi ${first}! Friendly reminder from KCreation that ${pieceWithAcc} is due for return on or before ${fmtFullDate(dueIso)} (within 3 calendar days after your event). Once all items are returned in good condition, your ₱1,000 refundable security deposit will be returned right away. Thank you!`;
+  return `Hi ${first}! Friendly reminder from KCreation (${ref}) that ${pieceWithAcc} is due for return on or before ${fmtFullDate(dueIso)} (within 3 calendar days after your event). Once returned in good condition, your ₱1,000 refundable deposit will be returned right away. Thank you!`;
+}
+function defaultNotifyMode(row) {
+  if (notifyHint && notifyHint.kind === row.kind && notifyHint.id === row.id) return notifyHint.mode;
+  if (row.confirmed === -1 || row.confirmed === -2) return 'decline';
+  if (row.confirmed === 0 && row.kind === 'rental') return 'gcash';
+  return 'confirm';
+}
+function parseContactChannels(contact) {
+  const trimmed = (contact || '').trim();
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed : '';
+  const rawDigits = trimmed.replace(/[^+\d]/g, '');
+  const phone = rawDigits.length >= 10 ? rawDigits : '';
+  return { email, phone };
 }
 
 async function copyText(text, label) {
@@ -958,14 +990,13 @@ async function copyText(text, label) {
 }
 
 function contactActionsHtml(contact) {
-  const trimmed = (contact || '').trim();
+  const { email, phone } = parseContactChannels(contact);
   const links = [];
-  if (trimmed.includes('@')) {
-    links.push(`<a class="quick-link" href="mailto:${esc(trimmed)}">Email client</a>`);
+  if (phone) {
+    links.push(`<a class="quick-link" href="tel:${esc(phone)}">Call</a>`);
   }
-  const digits = trimmed.replace(/[^+\d]/g, '');
-  if (digits.length >= 10) {
-    links.push(`<a class="quick-link" href="tel:${esc(digits)}">Call / SMS</a>`);
+  if (email) {
+    links.push(`<span class="quick-link">Email ready</span>`);
   }
   links.push(`<button type="button" class="quick-link" id="copy-contact-btn">Copy contact</button>`);
   return links.join('');
@@ -1043,13 +1074,20 @@ function renderInspector() {
   const pill = rowStatusPill(row, day);
   const due = dueInfo(row, day);
 
-  inspectorTitle.textContent = `${rental ? 'Rental' : 'Makeup'} #${row.id}`;
+  inspectorTitle.textContent = `${bookingRefCode(row)} · ${rental ? 'Rental' : 'Makeup'}`;
   inspectorClose.hidden = false;
   inspectorBody.replaceChildren();
 
   const thumbHtml = rental
     ? `<div class="insp-thumb"><img src="/assets/${esc(row.item)}-form.webp" alt=""></div>`
     : `<div class="insp-thumb row-thumb--makeup"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 11.7 8.3 16.5 10l-4.8 1.7L10 16.5l-1.7-4.8L3.5 10l4.8-1.7Z"/></svg></div>`;
+
+  const activeNotifyMode = defaultNotifyMode(row);
+  const activeHint = notifyHint && notifyHint.kind === row.kind && notifyHint.id === row.id ? notifyHint.text : '';
+  const { email: clientEmail, phone: clientPhone } = parseContactChannels(row.contact);
+  const notifyModes = rental
+    ? [['confirm', 'Confirmed'], ['gcash', 'GCash'], ['decline', 'Declined'], ['return', 'Return']]
+    : [['confirm', 'Confirmed'], ['decline', 'Declined'], ['reminder', 'Reminder']];
 
   const wrap = document.createElement('div');
   wrap.style.display = 'grid';
@@ -1059,7 +1097,7 @@ function renderInspector() {
       ${thumbHtml}
       <div class="insp-hero-copy">
         <h3>${esc(pieceName(row))}${rental ? ` · ${esc(sizeLabel(row.size))}` : ''}</h3>
-        <p>${esc(row.source)} · Booked ${esc(row.booked_on || fmtShortDate(row.start || row.slot.slice(0, 10)))}</p>
+        <p>${esc(bookingRefCode(row))} · ${esc(row.source)} · Booked ${esc(row.booked_on || fmtShortDate(row.start || row.slot.slice(0, 10)))}</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
           <span class="pill ${pill.cls}">${esc(pill.text)}</span>
           ${due ? `<span class="pill ${due.delta < 0 ? 'pill--alert' : due.delta <= 3 ? 'pill--pending' : ''}">${esc(due.label)}</span>` : ''}
@@ -1068,7 +1106,7 @@ function renderInspector() {
     </div>
 
     <div class="insp-block">
-      <h4>Client &amp; quick reply</h4>
+      <h4>Client &amp; notify</h4>
       <div class="client-row">
         <div>
           <strong>${esc(row.name)}</strong>
@@ -1076,32 +1114,57 @@ function renderInspector() {
         </div>
       </div>
       <div class="quick-links">${contactActionsHtml(row.contact)}</div>
-      <div class="reply-chips">
-        <button type="button" class="reply-chip" data-reply="confirm">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="10" height="11" rx="1.5"/><path d="M4 13V4.5A1.5 1.5 0 0 1 5.5 3H13"/></svg>
-          <span>Copy confirmation</span>
-        </button>
-        ${rental ? `
-          <button type="button" class="reply-chip" data-reply="gcash">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="10" height="11" rx="1.5"/><path d="M4 13V4.5A1.5 1.5 0 0 1 5.5 3H13"/></svg>
-            <span>Copy GCash follow-up</span>
-          </button>
-          <button type="button" class="reply-chip" data-reply="return">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="10" height="11" rx="1.5"/><path d="M4 13V4.5A1.5 1.5 0 0 1 5.5 3H13"/></svg>
-            <span>Copy return reminder</span>
-          </button>` : `
-          <button type="button" class="reply-chip" data-reply="reminder">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="10" height="11" rx="1.5"/><path d="M4 13V4.5A1.5 1.5 0 0 1 5.5 3H13"/></svg>
-            <span>Copy session reminder</span>
-          </button>`}
+      ${activeHint ? `<div class="notify-banner">${esc(activeHint)}</div>` : ''}
+      <div class="notify-tabs" role="group" aria-label="Reply template">
+        ${notifyModes.map(([m, lbl]) => `<button type="button" class="notify-tab" data-notify-mode="${m}" aria-pressed="${m === activeNotifyMode}">${esc(lbl)}</button>`).join('')}
+      </div>
+      <textarea class="notify-preview" id="notify-preview" aria-label="Client message template">${esc(buildQuickReply(row, activeNotifyMode))}</textarea>
+      <div class="channel-grid">
+        ${clientPhone ? `<a class="channel-btn channel-btn--primary" id="send-sms-btn" href="#">Send SMS</a>` : ''}
+        ${clientEmail ? `<a class="channel-btn channel-btn--primary" id="send-email-btn" href="#">Send Email</a>` : ''}
+        <button type="button" class="channel-btn" id="open-messenger-btn">Copy &amp; Messenger</button>
+        <button type="button" class="channel-btn" id="open-fbpage-btn">Copy &amp; FB Page</button>
+        <button type="button" class="channel-btn channel-btn--full" id="copy-notify-btn">Copy message</button>
       </div>
     </div>
   `;
 
   wrap.querySelector('#copy-contact-btn').onclick = () => copyText(row.contact, 'Client contact copied.');
-  wrap.querySelectorAll('[data-reply]').forEach(btn => {
-    btn.onclick = () => copyText(buildQuickReply(row, btn.dataset.reply), 'Ready to paste into Messenger or SMS.');
+  const previewEl = wrap.querySelector('#notify-preview');
+  const smsBtn = wrap.querySelector('#send-sms-btn');
+  const emailBtn = wrap.querySelector('#send-email-btn');
+  let currentMode = activeNotifyMode;
+  const syncChannelLinks = () => {
+    const msg = previewEl.value.trim();
+    if (smsBtn && clientPhone) {
+      smsBtn.href = `sms:${clientPhone}?body=${encodeURIComponent(msg)}`;
+    }
+    if (emailBtn && clientEmail) {
+      const subj = currentMode === 'decline'
+        ? `KCreation Booking Update (${bookingRefCode(row)})`
+        : `KCreation ${rental ? 'Rental' : 'Makeup'} Confirmation (${bookingRefCode(row)})`;
+      emailBtn.href = `mailto:${clientEmail}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(msg)}`;
+    }
+  };
+  syncChannelLinks();
+  previewEl.addEventListener('input', syncChannelLinks);
+  wrap.querySelectorAll('[data-notify-mode]').forEach(btn => {
+    btn.onclick = () => {
+      currentMode = btn.dataset.notifyMode;
+      wrap.querySelectorAll('[data-notify-mode]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      previewEl.value = buildQuickReply(row, currentMode);
+      syncChannelLinks();
+    };
   });
+  wrap.querySelector('#copy-notify-btn').onclick = () => copyText(previewEl.value.trim(), 'Ready to paste into Messenger, SMS, or IG.');
+  wrap.querySelector('#open-messenger-btn').onclick = async () => {
+    await copyText(previewEl.value.trim(), 'Copied! Paste into Messenger to send.');
+    window.open(KIAN_MESSENGER_URL, '_blank', 'noopener');
+  };
+  wrap.querySelector('#open-fbpage-btn').onclick = async () => {
+    await copyText(previewEl.value.trim(), 'Copied! Paste into KCreations FB Page Inbox.');
+    window.open(KIAN_FB_PAGE_INBOX_URL, '_blank', 'noopener');
+  };
 
   if (editable || inspectorEditFull) {
     const editForm = document.createElement('form');
@@ -1311,7 +1374,10 @@ function renderInspector() {
         }
         inspectorDirty = false;
         if (!editable || mode === 'confirm') inspectorEditFull = false;
-        showToast(result.message);
+        if (mode === 'confirm') {
+          notifyHint = { kind: row.kind, id: row.id, mode: 'confirm', text: 'Confirmed! Tap Send SMS, Email, Messenger, or FB Page below to notify the client.' };
+        }
+        showToast(result.message, mode === 'confirm' ? 'Ready to notify client in Inspector.' : '');
         await refresh(true);
       } catch (err) {
         errEl.textContent = err.message;
@@ -1375,7 +1441,8 @@ function renderInspector() {
           const result = await api({ kind: row.kind, action: 'cancel', id: row.id });
           inspectorDirty = false;
           inspectorEditFull = false;
-          showToast(result.message);
+          notifyHint = { kind: row.kind, id: row.id, mode: 'decline', text: 'Updated! Send the decline/cancellation message below to notify the client.' };
+          showToast(result.message, 'Decline message ready to send in Inspector.');
           await refresh(true);
         } catch (err) {
           editForm.querySelector('#insp-error').textContent = err.message;

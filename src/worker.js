@@ -551,6 +551,78 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
   }
 }
 
+function bookingRef(kind, id) {
+  return `KC-${kind === 'rental' ? 'R' : 'M'}${id}`;
+}
+
+function normalizeContactToken(value) {
+  return String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function verifyContactMatch(storedContact, provided) {
+  const a = normalizeContactToken(storedContact);
+  const b = normalizeContactToken(provided);
+  if (!a || b.length < 4) return false;
+  return a === b || a.endsWith(b);
+}
+
+async function lookupBookingStatus(db, catalog, refRaw, verifyRaw) {
+  const m = /^\s*(?:KC-)?([RM])-?(\d{1,10})\s*$/i.exec(String(refRaw ?? ''));
+  if (!m) throw new Error('Enter a valid booking reference like KC-R2 or KC-M1.');
+  const kind = m[1].toUpperCase() === 'R' ? 'rental' : 'makeup';
+  const id = Number(m[2]);
+  if (!Number.isInteger(id) || id <= 0) throw new Error('Enter a valid booking reference like KC-R2 or KC-M1.');
+  const row = kind === 'makeup'
+    ? await db.prepare(`SELECT *, ${MAKEUP_END} AS estimated_end FROM appointments WHERE id=?`).bind(id).first()
+    : await db.prepare('SELECT * FROM requests WHERE id=?').bind(id).first();
+  if (!row || !verifyContactMatch(row.contact, verifyRaw)) {
+    throw new Error('No matching booking found. Double-check your reference code and the last 4 digits/characters of your contact.');
+  }
+  const codeMap = { 0: 'pending', 1: 'confirmed', 2: 'returned', '-1': 'cancelled', '-2': 'declined' };
+  const status_code = codeMap[row.confirmed] || 'pending';
+  if (kind === 'rental') {
+    const labelMap = {
+      pending: 'Rental Request Received',
+      confirmed: 'Booking Confirmed',
+      returned: 'Returned',
+      cancelled: 'Booking Cancelled',
+      declined: 'Request Declined',
+    };
+    const accIds = storedAccessories(catalog, row.accessories, row.item);
+    return {
+      ref: bookingRef('rental', id),
+      kind: 'rental',
+      status_code,
+      status_label: labelMap[status_code],
+      piece: catalog.get(row.item)?.[1] ?? row.item,
+      size: row.size,
+      accessories: accIds.map(a => catalog.get(a)?.[1] ?? a),
+      start: row.start,
+      end: row.end,
+      event: row.event || '',
+      rental_price: row.rental_price,
+      down_payment_status: row.down_payment_status,
+      deposit_status: row.deposit_status,
+      handed_over: Boolean(row.handed_over),
+    };
+  }
+  const labelMap = {
+    pending: 'Pending Confirmation',
+    confirmed: 'Appointment Confirmed',
+    cancelled: 'Appointment Cancelled',
+    declined: 'Request Declined',
+  };
+  return {
+    ref: bookingRef('makeup', id),
+    kind: 'makeup',
+    status_code,
+    status_label: labelMap[status_code],
+    guests: row.guests,
+    slot: row.slot,
+    until: row.until || row.estimated_end,
+  };
+}
+
 async function readJsonBody(request) {
   const ct = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
   if (ct !== 'application/json') throw Object.assign(new Error('Unsupported content type.'), { status: 403 });
@@ -592,6 +664,17 @@ export default {
         }
       }
       return json(200, expanded);
+    }
+
+    // Public private-verified booking status lookup (requires ref + contact verification)
+    if (request.method === 'GET' && pathname === '/status') {
+      try {
+        const catalog = await getCatalog(env, url.origin);
+        const info = await lookupBookingStatus(env.DB, catalog, url.searchParams.get('ref'), url.searchParams.get('verify'));
+        return json(200, info);
+      } catch (err) {
+        return json(404, { message: err instanceof Error ? err.message : 'Booking not found.' });
+      }
     }
 
     // Owner API: GET /owner/bookings
@@ -683,18 +766,21 @@ export default {
         // Public customer booking submission
         if (pathname === '/request') {
           const { id, row } = await saveRental(env.DB, catalog, payload, false);
-          console.log(JSON.stringify({ event: 'customer_rental_request', id, item: row.item }));
+          const ref = bookingRef('rental', id);
+          console.log(JSON.stringify({ event: 'customer_rental_request', id, ref, item: row.item }));
           ctx.waitUntil(sendNotificationEmail(env, catalog, url.origin, 'rental', id, row));
           return json(201, {
             id,
+            ref,
             status_label: 'Rental Request Received',
-            message: `Rental Request Received (#${id}). Kian will review availability, verify any deposit separately, and confirm your booking.`,
+            message: `Rental Request Received (${ref}). Kian will review availability, verify any deposit separately, and confirm your booking.`,
           });
         }
         const { id, row } = await saveAppointment(env.DB, payload, false);
-        console.log(JSON.stringify({ event: 'customer_makeup_request', id, guests: row.guests }));
+        const ref = bookingRef('makeup', id);
+        console.log(JSON.stringify({ event: 'customer_makeup_request', id, ref, guests: row.guests }));
         ctx.waitUntil(sendNotificationEmail(env, catalog, url.origin, 'makeup', id, row));
-        return json(201, { id, message: `Request #${id} received. Kian will confirm your appointment shortly.` });
+        return json(201, { id, ref, message: `Request ${ref} received. Kian will confirm your appointment shortly.` });
       } catch (err) {
         const code = err?.status || 400;
         console.error(JSON.stringify({ event: 'api_error', path: pathname, status: code, error: err instanceof Error ? err.message : String(err) }));

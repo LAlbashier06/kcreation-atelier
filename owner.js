@@ -267,7 +267,7 @@ function renderDeskAccessoryPicker({ gridEl, countEl, selectedSet, mainItemId, s
     const label = document.createElement('label');
     label.className = 'desk-acc-tile' + (checked ? ' is-checked' : '') + (conflict ? ' is-conflict' : '');
     label.innerHTML = `
-      <span class="desk-acc-thumb"><img src="/assets/${esc(accId)}-form.webp" alt="" loading="lazy"></span>
+      <span class="desk-acc-thumb"><img src="/assets/${esc(accId)}-form.webp" alt="" decoding="async"></span>
       <span class="desk-acc-copy">
         <span class="desk-acc-name">${esc(accName)}</span>
         <span class="desk-acc-meta" data-tone="${tone}">${esc(meta)}</span>
@@ -1140,10 +1140,16 @@ function renderInspector() {
         </div>
         <div class="desk-acc-block">
           <div class="desk-acc-head">
-            <span>Included accessories <small>(Kian's pick)</small></span>
-            <span class="desk-acc-count" id="insp-acc-count" hidden></span>
+            <button type="button" class="desk-acc-toggle" id="insp-acc-toggle" aria-expanded="true" aria-controls="insp-acc-body">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 11.7 8.3 16.5 10l-4.8 1.7L10 16.5l-1.7-4.8L3.5 10l4.8-1.7Z"/></svg>
+              <span>Match &amp; pair accessories</span>
+              <span class="desk-acc-count" id="insp-acc-count" hidden></span>
+            </button>
+            <button type="button" class="link-btn" id="insp-acc-clear" hidden>Clear</button>
           </div>
-          <div class="desk-acc-grid" id="insp-acc-grid"></div>
+          <div id="insp-acc-body" class="desk-acc-body">
+            <div class="desk-acc-grid" id="insp-acc-grid"></div>
+          </div>
         </div>
         <label class="field"><span>Rental price in ₱ <small>(optional)</small></span><input name="rental_price" type="number" min="1" max="1000000" step="1" value="${esc(row.rental_price ?? '')}" placeholder="Price on request"></label>
         <p class="balance-strip" id="insp-balance"></p>
@@ -1234,8 +1240,11 @@ function renderInspector() {
       if (showFullClientFields) {
         populateCategoryAndPieces(editForm.querySelector('#insp-category'), editForm.querySelector('#insp-item'), row.item);
       }
+      const inspAccClear = editForm.querySelector('#insp-acc-clear');
+      const inspAccToggle = editForm.querySelector('#insp-acc-toggle');
+      const inspAccBody = editForm.querySelector('#insp-acc-body');
       const syncInspAcc = () => {
-        const activeItem = editForm.elements.item?.value || row.item;
+        const activeItem = editForm.elements.namedItem('item')?.value || row.item;
         renderDeskAccessoryPicker({
           gridEl: editForm.querySelector('#insp-acc-grid'),
           countEl: editForm.querySelector('#insp-acc-count'),
@@ -1244,13 +1253,31 @@ function renderInspector() {
           start: editForm.elements.start.value,
           end: editForm.elements.end.value,
           excludeBookingId: row.id,
-          onChange: () => { inspectorDirty = true; },
+          onChange: () => {
+            inspectorDirty = true;
+            if (inspAccClear) inspAccClear.hidden = inspAccSet.size === 0;
+          },
         });
+        if (inspAccClear) inspAccClear.hidden = inspAccSet.size === 0;
       };
+      if (inspAccToggle && inspAccBody) {
+        inspAccToggle.onclick = () => {
+          const open = inspAccBody.hidden;
+          inspAccBody.hidden = !open;
+          inspAccToggle.setAttribute('aria-expanded', String(open));
+        };
+      }
+      if (inspAccClear) {
+        inspAccClear.onclick = () => {
+          inspAccSet.clear();
+          inspectorDirty = true;
+          syncInspAcc();
+        };
+      }
       syncInspAcc();
       editForm.elements.start.addEventListener('input', syncInspAcc);
       editForm.elements.end.addEventListener('input', syncInspAcc);
-      editForm.elements.item?.addEventListener('change', syncInspAcc);
+      editForm.elements.namedItem('item')?.addEventListener('change', syncInspAcc);
       updateInspBalance();
       syncRentalDateBounds(editForm);
       editForm.elements.rental_price.oninput = () => { inspectorDirty = true; updateInspBalance(); };
@@ -1409,16 +1436,33 @@ function selectBooking(ref, openDrawer = false, editFull = false) {
 let newDialogKind = 'rental';
 const newAccSet = new Set();
 function syncNewAccPicker() {
+  const clearBtn = $('#new-acc-clear');
   renderDeskAccessoryPicker({
     gridEl: $('#new-acc-grid'),
     countEl: $('#new-acc-count'),
     selectedSet: newAccSet,
-    mainItemId: form.elements.item?.value || '',
+    mainItemId: form.elements.namedItem('item')?.value || '',
     start: form.elements.start?.value || '',
     end: form.elements.end?.value || '',
     excludeBookingId: 0,
+    onChange: () => {
+      if (clearBtn) clearBtn.hidden = newAccSet.size === 0;
+    },
   });
+  if (clearBtn) clearBtn.hidden = newAccSet.size === 0;
 }
+$('#new-acc-toggle')?.addEventListener('click', () => {
+  const body = $('#new-acc-body');
+  const btn = $('#new-acc-toggle');
+  if (!body || !btn) return;
+  const open = body.hidden;
+  body.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+});
+$('#new-acc-clear')?.addEventListener('click', () => {
+  newAccSet.clear();
+  syncNewAccPicker();
+});
 function setNewDialogKind(kind) {
   newDialogKind = kind;
   $$('[data-new-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.newKind === kind)));
@@ -1541,7 +1585,7 @@ $('#cancel-dialog').onclick = () => editor.close();
 syncRentalDateBounds(form);
 form.elements.start.addEventListener('input', syncNewAccPicker);
 form.elements.end.addEventListener('input', syncNewAccPicker);
-form.elements.item.addEventListener('change', syncNewAccPicker);
+form.elements.namedItem('item').addEventListener('change', syncNewAccPicker);
 form.elements.rental_price.oninput = updateNewBalancePreview;
 form.onsubmit = async e => {
   e.preventDefault();

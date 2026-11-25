@@ -249,7 +249,7 @@ function renderAccessoryPicker(){
       tone=start&&end&&start<=end?'open':'reserved';
     }
     const thumb=document.createElement('span');thumb.className='acc-tile-thumb';
-    const img=document.createElement('img');img.src='assets/'+accId+'-form.webp';img.alt='';img.loading='lazy';
+    const img=document.createElement('img');img.src='assets/'+accId+'-form.webp';img.alt='';img.decoding='async';
     thumb.append(img);
     const copy=document.createElement('span');copy.className='acc-tile-copy';
     const nameEl=document.createElement('span');nameEl.className='acc-tile-name';nameEl.textContent=accName;
@@ -451,7 +451,7 @@ function openBooking(item){
   $('#rent').showModal();
   requestAnimationFrame(()=>rentalSlider?.reset());
 }
-$('#booking').oninput=()=>{const f=$('#booking');f.end.min=f.start.value||today();f.event.min=f.start.value||today();f.event.max=f.end.value;showReservedDates();renderAccessoryPicker();updateReturnDueNote();$('#bookStatus').textContent=''};
+$('#booking').oninput=e=>{if(e.target?.closest('#acc-picker-grid'))return;const f=$('#booking');f.end.min=f.start.value||today();f.event.min=f.start.value||today();f.event.max=f.end.value;showReservedDates();renderAccessoryPicker();updateReturnDueNote();$('#bookStatus').textContent=''};
 function openMakeupBooking(){
   const f=$('#makeup-form');f.reset();f.elements.slot.min=today()+'T00:00';
   updateGuestCaption();

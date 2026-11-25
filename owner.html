@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/owner.css?v=desk-5">
+  <link rel="stylesheet" href="/owner.css?v=desk-6">
   <title>Studio Desk · KCreation</title>
 </head>
 <body>
@@ -236,13 +236,19 @@
           <label class="field"><span>Event date <small>(optional)</small></span><input name="event" type="date"></label>
           <label class="field"><span>Booking date <small>(optional)</small></span><input name="booked_on" type="date"></label>
         </div>
-        <div class="desk-acc-block">
+        <div class="desk-acc-block" id="new-acc-block">
           <div class="desk-acc-head">
-            <span>Included accessories <small>(optional)</small></span>
-            <span class="desk-acc-count" id="new-acc-count" hidden></span>
+            <button type="button" class="desk-acc-toggle" id="new-acc-toggle" aria-expanded="true" aria-controls="new-acc-body">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 11.7 8.3 16.5 10l-4.8 1.7L10 16.5l-1.7-4.8L3.5 10l4.8-1.7Z"/></svg>
+              <span>Match &amp; pair accessories</span>
+              <span class="desk-acc-count" id="new-acc-count" hidden></span>
+            </button>
+            <button type="button" class="link-btn" id="new-acc-clear" hidden>Clear</button>
           </div>
-          <p class="form-hint">Check compatible accessories included with this rental. Confirmed bookings automatically reserve them for these dates and display their next available date on the site.</p>
-          <div class="desk-acc-grid" id="new-acc-grid"></div>
+          <div id="new-acc-body" class="desk-acc-body">
+            <p class="form-hint">Check compatible accessories included with this rental. Confirmed bookings automatically reserve them for these dates and display their next available date on the site.</p>
+            <div class="desk-acc-grid" id="new-acc-grid"></div>
+          </div>
         </div>
         <label class="field"><span>Rental price in ₱ <small>(optional, leave blank if unset)</small></span><input name="rental_price" type="number" min="1" max="1000000" step="1" placeholder="Price on request"></label>
         <p id="owner-balance-preview" class="balance-strip"></p>
@@ -283,6 +289,6 @@
   <!-- Inspector Mobile Backdrop -->
   <div class="inspector-scrim" id="inspector-scrim" hidden></div>
 
-  <script type="module" src="/owner.js?v=desk-6"></script>
+  <script type="module" src="/owner.js?v=desk-7"></script>
 </body>
 </html>

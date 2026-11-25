@@ -1491,13 +1491,37 @@ button:disabled { opacity: .55; cursor: wait; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.desk-acc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
   font-size: .8rem;
   font-weight: 700;
-  color: var(--ink);
+  cursor: pointer;
+  transition: border-color .14s ease, background-color .14s ease;
 }
-.desk-acc-head small {
-  font-weight: 500;
-  color: var(--muted);
+.desk-acc-toggle:hover {
+  border-color: var(--gold-strong);
+  background: #fcfaf4;
+}
+.desk-acc-toggle svg {
+  width: 15px;
+  height: 15px;
+  color: var(--gold-strong);
+  flex-shrink: 0;
+}
+.desk-acc-body {
+  display: grid;
+  gap: 7px;
+}
+.desk-acc-body[hidden] {
+  display: none;
 }
 .desk-acc-count {
   font-size: .71rem;

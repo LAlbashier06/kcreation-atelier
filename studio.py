@@ -25,6 +25,43 @@ def catalog_price(item_id):
     return None
 
 
+def parse_accessories(raw, *, exclude_item=None):
+    if raw is None or raw == '':
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raise ValueError('Choose valid accessories from the KCreation catalog.') from None
+    if not isinstance(raw, list) or len(raw) > 20:
+        raise ValueError('Choose valid accessories from the KCreation catalog.')
+    out = []
+    seen = set()
+    for entry in raw:
+        if not isinstance(entry, str):
+            raise ValueError('Choose valid accessories from the KCreation catalog.')
+        acc_id = entry.strip()
+        if not acc_id or acc_id == exclude_item or acc_id in seen:
+            continue
+        cat = CATALOG.get(acc_id)
+        if not cat or cat[2] != 'Accessories':
+            raise ValueError('Choose valid accessories from the KCreation catalog.')
+        seen.add(acc_id)
+        out.append(acc_id)
+    return out
+
+
+def stored_accessories(raw, *, exclude_item=None):
+    try:
+        return parse_accessories(raw, exclude_item=exclude_item)
+    except ValueError:
+        return []
+
+
+def next_day_iso(iso_day):
+    return (date.fromisoformat(iso_day) + timedelta(days=1)).isoformat()
+
+
 def connect():
     DB.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB)
@@ -41,6 +78,7 @@ def connect():
                 'down_payment_status': "TEXT NOT NULL DEFAULT 'unverified'",
                 'deposit_status': "TEXT NOT NULL DEFAULT 'unverified'",
                 'handed_over': 'INTEGER NOT NULL DEFAULT 1',
+                'accessories': "TEXT NOT NULL DEFAULT '[]'",
             }),
             ('appointments', {'source': "TEXT NOT NULL DEFAULT 'Website'", 'until': 'TEXT',
                               'guests': 'INTEGER NOT NULL DEFAULT 1'}),
@@ -112,12 +150,21 @@ def makeup_times(payload):
 
 
 def check_rental(db, row, exclude=0):
-    conflicting = db.execute(
-        'SELECT 1 FROM requests WHERE confirmed=1 AND id!=? AND item=? AND size=? AND start<=? AND end>=?',
-        (exclude,row['item'],row['size'],row['end'],row['start'])
-    ).fetchone()
-    if conflicting:
-        raise ValueError('That garment is already reserved for part of those dates.')
+    acc_list = stored_accessories(row.get('accessories'), exclude_item=row['item'])
+    wanted = [row['item'], *acc_list]
+    overlapping = db.execute(
+        'SELECT item,start,end,accessories FROM requests WHERE confirmed=1 AND id!=? AND start<=? AND end>=?',
+        (exclude, row['end'], row['start'])
+    ).fetchall()
+    for other in overlapping:
+        taken = {other['item'], *stored_accessories(other['accessories'], exclude_item=other['item'])}
+        for piece_id in wanted:
+            if piece_id in taken:
+                name = CATALOG[piece_id][1] if piece_id in CATALOG else piece_id
+                nxt = next_day_iso(other['end'])
+                if piece_id == row['item']:
+                    raise ValueError(f'{name} is already reserved from {other["start"]} to {other["end"]} (next available {nxt}).')
+                raise ValueError(f'{name} is already reserved from {other["start"]} to {other["end"]} (next available {nxt}). Choose other dates or uncheck it.')
 
 
 def check_makeup(db, row, exclude=0):
@@ -205,14 +252,15 @@ def save(payload, *, owner=False):
     row = fields(payload, dict(item=40,size=16,name=100,contact=160,message=1000))
     if row['item'] not in CATALOG or row['size'] != CATALOG[row['item']][3]:
         raise ValueError('Choose a listed garment and size.')
-    row.update(rental_dates(payload, allow_past=owner), source=source_for(payload,owner), confirmed=int(owner))
+    acc_list = parse_accessories(payload.get('accessories'), exclude_item=row['item'])
+    row.update(rental_dates(payload, allow_past=owner), source=source_for(payload,owner), confirmed=int(owner), accessories=json.dumps(acc_list))
     row.update(rental_meta(payload, owner=owner, item_id=row['item']))
     with closing(connect()) as db, db:
         db.execute('BEGIN IMMEDIATE')
         check_rental(db,row)
         return db.execute(
-            'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over) '
-            'VALUES (:item,:size,:start,:end,:event,:name,:contact,:message,:source,:confirmed,:booked_on,:rental_price,:down_payment_status,:deposit_status,:handed_over)',row
+            'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over,accessories) '
+            'VALUES (:item,:size,:start,:end,:event,:name,:contact,:message,:source,:confirmed,:booked_on,:rental_price,:down_payment_status,:deposit_status,:handed_over,:accessories)',row
         ).lastrowid
 
 
@@ -248,16 +296,19 @@ def confirm(number, schedule=None):
         if schedule is not None:
             row.update(rental_dates(schedule, allow_past=True))
             row.update(rental_meta(schedule, owner=True, item_id=row['item'], existing=row))
+            if 'accessories' in schedule:
+                row['accessories'] = json.dumps(parse_accessories(schedule.get('accessories'), exclude_item=row['item']))
             if 'message' in schedule:
                 msg = schedule.get('message', '')
                 if not isinstance(msg, str) or len(msg) > 1000:
                     raise ValueError('Check the message field.')
                 row['message'] = msg.strip()
+        row['accessories'] = json.dumps(stored_accessories(row.get('accessories'), exclude_item=row['item']))
         check_rental(db,row,number)
         db.execute(
             'UPDATE requests SET confirmed=1,start=:start,end=:end,event=:event,message=:message,'
             'booked_on=:booked_on,rental_price=:rental_price,down_payment_status=:down_payment_status,'
-            'deposit_status=:deposit_status,handed_over=:handed_over WHERE id=:id',row
+            'deposit_status=:deposit_status,handed_over=:handed_over,accessories=:accessories WHERE id=:id',row
         )
 
 
@@ -308,6 +359,11 @@ def update_booking(kind, number, payload):
                     raise ValueError('Choose a listed garment or accessory.')
                 row['item'] = item_id
                 row['size'] = CATALOG[item_id][3]
+            if 'accessories' in payload:
+                acc_list = parse_accessories(payload.get('accessories'), exclude_item=row['item'])
+            else:
+                acc_list = stored_accessories(row.get('accessories'), exclude_item=row['item'])
+            row['accessories'] = json.dumps(acc_list)
             if any(k in payload for k in ('start', 'end', 'event')):
                 merged_dates = {
                     'start': payload.get('start', row['start']),
@@ -322,7 +378,7 @@ def update_booking(kind, number, payload):
                 'UPDATE requests SET item=:item,size=:size,start=:start,end=:end,event=:event,'
                 'name=:name,contact=:contact,message=:message,source=:source,'
                 'booked_on=:booked_on,rental_price=:rental_price,down_payment_status=:down_payment_status,'
-                'deposit_status=:deposit_status,handed_over=:handed_over WHERE id=:id', row
+                'deposit_status=:deposit_status,handed_over=:handed_over,accessories=:accessories WHERE id=:id', row
             )
         else:
             if 'guests' in payload:
@@ -368,13 +424,37 @@ def close_booking(kind, number, action):
 
 def availability():
     with closing(connect()) as db:
-        return [dict(row) for row in db.execute('SELECT item,size,start,end,handed_over FROM requests WHERE confirmed=1')]
+        out = []
+        for row in db.execute('SELECT item,size,start,end,handed_over,accessories FROM requests WHERE confirmed=1'):
+            out.append({
+                'item': row['item'],
+                'size': row['size'],
+                'start': row['start'],
+                'end': row['end'],
+                'handed_over': row['handed_over'],
+                'bundled_with': None,
+            })
+            for acc_id in stored_accessories(row['accessories'], exclude_item=row['item']):
+                out.append({
+                    'item': acc_id,
+                    'size': CATALOG[acc_id][3],
+                    'start': row['start'],
+                    'end': row['end'],
+                    'handed_over': row['handed_over'],
+                    'bundled_with': row['item'],
+                })
+        return out
 
 
 def owner_records():
     with closing(connect()) as db:
+        rentals = []
+        for row in db.execute('SELECT * FROM requests ORDER BY id DESC'):
+            item = dict(row)
+            item['accessories'] = stored_accessories(item.get('accessories'), exclude_item=item['item'])
+            rentals.append(item)
         return {
-            'rentals': [dict(row) for row in db.execute('SELECT * FROM requests ORDER BY id DESC')],
+            'rentals': rentals,
             'makeup': [dict(row) for row in db.execute(
                 f'SELECT *, {MAKEUP_END} AS estimated_end FROM appointments ORDER BY id DESC'
             )],

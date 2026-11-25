@@ -241,4 +241,39 @@ class CalendarTest(unittest.TestCase):
         self.assertEqual(mrow['message'], 'Updated to bridal entourage')
         studio.delete_booking('makeup', mid)
         self.assertEqual(studio.owner_records()['makeup'], [])
+
+    def test_paired_accessories_availability_and_isolated_dates(self):
+        day = lambda n: (self.day+timedelta(days=n)).isoformat()
+        # Customer requests an outfit with 2 matched accessories
+        req_id = self.request(item='modern7', size='L', start=0, end=2, event=day(1), accessories=['acc1', 'acc3'])
+        row = studio.owner_records()['rentals'][0]
+        self.assertEqual(row['accessories'], ['acc1', 'acc3'])
+        # Kian adjusts compatible accessories before confirming (adds acc5, keeps acc1 & acc3)
+        studio.confirm(req_id, dict(start=day(0), end=day(2), event=day(1), accessories=['acc1', 'acc3', 'acc5'], handed_over=1))
+        avail = studio.availability()
+        by_item = {a['item']: a for a in avail}
+        self.assertEqual(set(by_item.keys()), {'modern7', 'acc1', 'acc3', 'acc5'})
+        self.assertIsNone(by_item['modern7']['bundled_with'])
+        self.assertEqual(by_item['acc3']['bundled_with'], 'modern7')
+        # Overlapping isolated rental of paired accessory is blocked with clear piece name & next available date
+        with self.assertRaises(ValueError) as ctx:
+            self.request(item='acc3', size='One size', start=1, end=3, event='')
+        self.assertIn('Articulated finger armor', str(ctx.exception))
+        self.assertIn(day(3), str(ctx.exception))
+        # Overlapping outfit trying to pair the same accessory is also blocked
+        with self.assertRaises(ValueError) as ctx2:
+            self.request(item='classic1', size='M', start=0, end=2, event='', accessories=['acc1'])
+        self.assertIn('Gilded laurel headpiece', str(ctx2.exception))
+        # Isolated rental of acc3 on non-overlapping future available dates SUCCEEDS
+        iso_id = self.request(item='acc3', size='One size', start=3, end=5, event='')
+        studio.confirm(iso_id, dict(start=day(3), end=day(5), event='', handed_over=0))
+        # Reject non-accessory ID in accessories array
+        with self.assertRaises(ValueError):
+            self.request(item='classic2', size='L', start=6, end=7, event='', accessories=['modern7'])
+        # Returning the outfit releases the outfit and all paired accessories (while keeping future isolated acc3)
+        studio.close_booking('rental', req_id, 'return')
+        remaining = studio.availability()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]['item'], 'acc3')
+        self.assertIsNone(remaining[0]['bundled_with'])
 if __name__=='__main__':unittest.main()

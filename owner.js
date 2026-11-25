@@ -11,6 +11,7 @@ const DOWN_PAYMENT = 500;
 const SECURITY_DEPOSIT = 1000;
 const CONFIRMED_RECIPIENT = 'Jocelyn Mata';
 const ALL_SOURCES = ['Website', 'Messenger', 'Facebook page', 'Gmail / Email', 'Instagram', 'TikTok', 'Text', 'In person', 'Phone', 'Other'];
+const CATALOG_CATEGORIES = ['All categories', 'Modern Barong', 'Classic Barong', 'Formal Wear', 'Statement & Creative Wear', 'Accessories'];
 const DOWN_LABELS = { unverified: 'Unverified', received: 'Verified (₱500)' };
 const DEPOSIT_LABELS = { unverified: 'Unverified', received: 'Held (₱1,000)', returned: 'Returned' };
 
@@ -171,6 +172,120 @@ function pieceName(row) {
   const entry = catalog.get(row.item);
   return entry ? entry[1] : row.item;
 }
+function rowAccessories(row) {
+  if (!row || !row.accessories) return [];
+  const raw = Array.isArray(row.accessories) ? row.accessories : (() => {
+    try { return JSON.parse(row.accessories); } catch { return []; }
+  })();
+  return Array.isArray(raw) ? raw.filter(id => typeof id === 'string' && catalog.get(id)?.[2] === 'Accessories' && id !== row.item) : [];
+}
+function accessoryNames(ids) {
+  return (ids || []).map(id => catalog.get(id)?.[1] || id);
+}
+function pieceBookings(pieceId, excludeBookingId = 0) {
+  return records.rentals
+    .filter(r => r.confirmed === 1 && r.id !== excludeBookingId && (r.item === pieceId || rowAccessories(r).includes(pieceId)))
+    .sort((a, b) => a.start.localeCompare(b.start));
+}
+function nextFreeForPiece(pieceId, fromDay = manilaToday(), excludeBookingId = 0) {
+  let free = fromDay;
+  for (const r of pieceBookings(pieceId, excludeBookingId)) {
+    if (r.start <= free && r.end >= free) free = addDays(r.end, 1);
+  }
+  return free;
+}
+function pieceConflict(pieceId, start, end, excludeBookingId = 0) {
+  if (!start || !end || start > end) return null;
+  const hit = pieceBookings(pieceId, excludeBookingId).find(r => r.start <= end && r.end >= start);
+  if (!hit) return null;
+  return { booking: hit, nextFree: nextFreeForPiece(pieceId, hit.start, excludeBookingId) };
+}
+function populateCategoryAndPieces(catSelect, itemSelect, preferredItemId = null) {
+  if (!catSelect || !itemSelect) return;
+  const preferredEntry = preferredItemId ? catalog.get(preferredItemId) : null;
+  catSelect.replaceChildren(...CATALOG_CATEGORIES.map(c => new Option(c, c)));
+  catSelect.value = preferredEntry ? preferredEntry[2] : 'All categories';
+
+  const syncItems = (keepItemId = null) => {
+    const chosenCat = catSelect.value;
+    const prev = keepItemId || itemSelect.value;
+    itemSelect.replaceChildren();
+    if (chosenCat === 'All categories') {
+      for (const catName of CATALOG_CATEGORIES.slice(1)) {
+        const list = catalogList.filter(it => it[2] === catName);
+        if (!list.length) continue;
+        const grp = document.createElement('optgroup');
+        grp.label = catName;
+        for (const it of list) grp.append(new Option(`${it[1]} · ${sizeLabel(it[3])}`, it[0]));
+        itemSelect.append(grp);
+      }
+    } else {
+      for (const it of catalogList.filter(i => i[2] === chosenCat)) {
+        itemSelect.append(new Option(`${it[1]} · ${sizeLabel(it[3])}`, it[0]));
+      }
+    }
+    if (prev && [...itemSelect.options].some(o => o.value === prev)) {
+      itemSelect.value = prev;
+    } else if (itemSelect.options.length) {
+      itemSelect.selectedIndex = 0;
+    }
+  };
+  syncItems(preferredItemId);
+  catSelect.onchange = () => {
+    syncItems();
+    itemSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  return syncItems;
+}
+function renderDeskAccessoryPicker({ gridEl, countEl, selectedSet, mainItemId, start, end, excludeBookingId = 0, onChange = null }) {
+  if (!gridEl) return;
+  const day = manilaToday();
+  const accessories = catalogList.filter(it => it[2] === 'Accessories' && it[0] !== mainItemId);
+  selectedSet.delete(mainItemId);
+  gridEl.replaceChildren();
+  const updateCount = () => {
+    if (!countEl) return;
+    countEl.hidden = selectedSet.size === 0;
+    countEl.textContent = selectedSet.size === 1 ? '1 included' : `${selectedSet.size} included`;
+  };
+  for (const acc of accessories) {
+    const [accId, accName] = acc;
+    const conflict = pieceConflict(accId, start, end, excludeBookingId);
+    const outNow = pieceBookings(accId, excludeBookingId).find(r => r.handed_over !== 0 && r.start <= day && r.end >= day);
+    if (conflict) selectedSet.delete(accId);
+    const checked = selectedSet.has(accId);
+    let meta = 'Available';
+    let tone = 'open';
+    if (conflict) {
+      meta = `Booked ${fmtShortDate(conflict.booking.start)}–${fmtShortDate(conflict.booking.end)} (${conflict.booking.name}) · Avail. ${fmtShortDate(conflict.nextFree)}`;
+      tone = 'conflict';
+    } else if (outNow) {
+      const nxt = nextFreeForPiece(accId, day, excludeBookingId);
+      meta = start && end && start <= end ? 'Rented now · Free for dates' : `Rented now · Avail. ${fmtShortDate(nxt)}`;
+      tone = 'out';
+    }
+    const label = document.createElement('label');
+    label.className = 'desk-acc-tile' + (checked ? ' is-checked' : '') + (conflict ? ' is-conflict' : '');
+    label.innerHTML = `
+      <span class="desk-acc-thumb"><img src="/assets/${esc(accId)}-form.webp" alt="" loading="lazy"></span>
+      <span class="desk-acc-copy">
+        <span class="desk-acc-name">${esc(accName)}</span>
+        <span class="desk-acc-meta" data-tone="${tone}">${esc(meta)}</span>
+      </span>
+      <input type="checkbox" value="${esc(accId)}" ${checked ? 'checked' : ''} ${conflict ? 'disabled' : ''}>
+    `;
+    const cb = label.querySelector('input');
+    cb.onchange = () => {
+      if (cb.checked) selectedSet.add(accId);
+      else selectedSet.delete(accId);
+      label.classList.toggle('is-checked', cb.checked);
+      updateCount();
+      if (onChange) onChange();
+    };
+    gridEl.append(label);
+  }
+  updateCount();
+}
 function sizeLabel(size) {
   return size === 'One size' ? size : 'Size ' + size;
 }
@@ -190,6 +305,7 @@ function rowStatusPill(row, day = manilaToday()) {
 }
 function matchesSearch(row, q) {
   if (!q) return true;
+  const accs = row.kind === 'rental' ? rowAccessories(row) : [];
   const hay = [
     '#' + row.id,
     row.name,
@@ -198,6 +314,8 @@ function matchesSearch(row, q) {
     row.source,
     pieceName(row),
     row.item || '',
+    ...accs,
+    ...accessoryNames(accs),
     row.start || '',
     row.end || '',
     row.slot || '',
@@ -409,6 +527,11 @@ function buildLedgerRow(row, { showRowTools = false } = {}) {
       <button type="button" class="row-tool row-tool--danger" data-row-delete>Delete</button>
     </div>` : '';
 
+  const accIds = rental ? rowAccessories(row) : [];
+  const accLineHtml = accIds.length
+    ? `<div class="row-acc-line"><strong>+${accIds.length} ${accIds.length === 1 ? 'accessory' : 'accessories'}:</strong> <span>${esc(accessoryNames(accIds).join(', '))}</span></div>`
+    : '';
+
   article.innerHTML = `
     <button type="button" class="ledger-main-btn">
       ${thumbHtml}
@@ -422,6 +545,7 @@ function buildLedgerRow(row, { showRowTools = false } = {}) {
           <strong>${esc(row.name)}</strong>
           <span>${esc(whenText)}</span>
         </div>
+        ${accLineHtml}
         <div class="row-sub">
           <span>${esc(row.contact)}</span>
           <span>${esc(row.source)} · #${row.id}</span>
@@ -671,23 +795,27 @@ function renderWardrobe() {
 
   for (const item of items) {
     const [id, name, cat, size] = item;
-    const itemRentals = records.rentals.filter(r => r.item === id && (r.confirmed === 0 || r.confirmed === 1));
-    const outNow = itemRentals.find(r => r.confirmed === 1 && r.handed_over !== 0 && r.start <= day);
+    const itemRentals = records.rentals.filter(r => (r.item === id || rowAccessories(r).includes(id)) && (r.confirmed === 0 || r.confirmed === 1));
+    const outNow = itemRentals.find(r => r.confirmed === 1 && r.handed_over !== 0 && r.start <= day && r.end >= day);
     const reserved = itemRentals.find(r => r.confirmed === 1 && r.end >= day);
     const pending = itemRentals.find(r => r.confirmed === 0);
     const primaryBooking = outNow || reserved || pending || null;
+    const nextFree = nextFreeForPiece(id, day);
 
     let statusPill = '<span class="pill pill--ok">Available</span>';
     let holderText = 'Ready for booking';
     if (outNow) {
       statusPill = '<span class="pill pill--out">Out now</span>';
-      holderText = `${outNow.name} · Back ${fmtShortDate(outNow.end)}`;
+      const pairedNote = outNow.item !== id ? `With ${pieceName({ ...outNow, kind: 'rental' })} · ` : '';
+      holderText = `${pairedNote}${outNow.name} · Next avail. ${fmtShortDate(nextFree)}`;
     } else if (reserved) {
       statusPill = '<span class="pill pill--confirmed">Reserved</span>';
-      holderText = `${reserved.name} · ${fmtShortDate(reserved.start)} to ${fmtShortDate(reserved.end)}`;
+      const pairedNote = reserved.item !== id ? `With ${pieceName({ ...reserved, kind: 'rental' })} · ` : '';
+      holderText = `${pairedNote}${reserved.name} · ${fmtShortDate(reserved.start)} to ${fmtShortDate(reserved.end)}`;
     } else if (pending) {
       statusPill = '<span class="pill pill--pending">Pending</span>';
-      holderText = `Request by ${pending.name}`;
+      const pairedNote = pending.item !== id ? `Paired w/ ${pieceName({ ...pending, kind: 'rental' })} · ` : '';
+      holderText = `${pairedNote}Request by ${pending.name}`;
     }
 
     const card = document.createElement('article');
@@ -718,17 +846,19 @@ function renderWardrobe() {
 
 // === VIEW 4: ARCHIVE & LEDGER + CSV EXPORT ===
 function exportArchiveCsv(rows) {
-  const cols = ['Kind', 'ID', 'Status', 'Piece / Guests', 'Size', 'Customer', 'Contact', 'Source', 'Start', 'End', 'Event', 'Rental Price', 'Down Payment', 'Security Deposit', 'Notes'];
+  const cols = ['Kind', 'ID', 'Status', 'Piece / Guests', 'Size', 'Included Accessories', 'Customer', 'Contact', 'Source', 'Start', 'End', 'Event', 'Rental Price', 'Down Payment', 'Security Deposit', 'Notes'];
   const csvEsc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const lines = [cols.map(csvEsc).join(',')];
   for (const r of rows) {
     const st = { 0: 'Pending', 1: 'Confirmed', 2: 'Returned', '-1': 'Cancelled', '-2': 'Declined' }[r.confirmed] || String(r.confirmed);
+    const accText = r.kind === 'rental' ? accessoryNames(rowAccessories(r)).join('; ') : '';
     lines.push([
       r.kind,
       r.id,
       st,
       pieceName(r),
       r.size || '',
+      accText,
       r.name,
       r.contact,
       r.source,
@@ -802,16 +932,18 @@ function buildQuickReply(row, mode) {
     return `Hi ${first}, quick reminder for your upcoming KCreation makeup session on ${fmtDateTime(row.slot)}. Looking forward to seeing you!`;
   }
   const piece = pieceName(row);
+  const accNames = accessoryNames(rowAccessories(row));
+  const pieceWithAcc = accNames.length ? `${piece} (with ${accNames.join(', ')})` : piece;
   const dates = `${fmtShortDate(row.start)} to ${fmtShortDate(row.end)}`;
   if (mode === 'confirm') {
     const pricePart = row.rental_price ? ` Rental price is ${peso(row.rental_price)} (remaining balance after ₱500 down payment: ${peso(Math.max(0, row.rental_price - DOWN_PAYMENT))}).` : '';
-    return `Hi ${first}! Your KCreation booking for ${piece} (${sizeLabel(row.size)}) on ${dates} is Booking Confirmed.${pricePart} Please remember all rented items are due within 3 calendar days after your event. Thank you!`;
+    return `Hi ${first}! Your KCreation booking for ${pieceWithAcc} (${sizeLabel(row.size)}) on ${dates} is Booking Confirmed.${pricePart} Please remember all rented items are due within 3 calendar days after your event. Thank you!`;
   }
   if (mode === 'gcash') {
-    return `Hi ${first}! We received your KCreation rental request for ${piece} (${dates}). To finalize your reservation, please send the ₱500 down payment and the separate ₱1,000 refundable security deposit via GCash/InstaPay (Recipient: ${CONFIRMED_RECIPIENT}) and send a screenshot of your receipt here so Kian can verify and confirm your booking.`;
+    return `Hi ${first}! We received your KCreation rental request for ${pieceWithAcc} (${dates}). To finalize your reservation, please send the ₱500 down payment and the separate ₱1,000 refundable security deposit via GCash/InstaPay (Recipient: ${CONFIRMED_RECIPIENT}) and send a screenshot of your receipt here so Kian can verify and confirm your booking.`;
   }
   const dueIso = row.event ? addDays(row.event, 3) : row.end;
-  return `Hi ${first}! Friendly reminder from KCreation that ${piece} is due for return on or before ${fmtFullDate(dueIso)} (within 3 calendar days after your event). Once all items are returned in good condition, your ₱1,000 refundable security deposit will be returned right away. Thank you!`;
+  return `Hi ${first}! Friendly reminder from KCreation that ${pieceWithAcc} is due for return on or before ${fmtFullDate(dueIso)} (within 3 calendar days after your event). Once all items are returned in good condition, your ₱1,000 refundable security deposit will be returned right away. Thank you!`;
 }
 
 async function copyText(text, label) {
@@ -974,7 +1106,6 @@ function renderInspector() {
     editForm.className = 'insp-block';
     editForm.id = 'insp-form';
     const sourceOptions = ALL_SOURCES.map(s => `<option value="${esc(s)}" ${row.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('');
-    const itemOptions = catalogList.map(it => `<option value="${esc(it[0])}" ${row.item === it[0] ? 'selected' : ''}>${esc(it[1])} · ${esc(sizeLabel(it[3]))}</option>`).join('');
     const showFullClientFields = inspectorEditFull;
     const clientFieldsHtml = showFullClientFields ? `
       <div class="field-row">
@@ -982,8 +1113,14 @@ function renderInspector() {
         <label class="field"><span>Booking source</span><select name="source">${sourceOptions}</select></label>
       </div>
       <label class="field"><span>Phone, email, or chat handle</span><input name="contact" value="${esc(row.contact)}" required maxlength="160"></label>
-      ${rental ? `<label class="field"><span>Garment or accessory</span><select name="item">${itemOptions}</select></label>` : `<label class="field"><span>Number of people</span><input name="guests" type="number" min="1" max="99" value="${esc(row.guests)}" required></label>`}
+      ${rental ? `
+        <div class="field-row">
+          <label class="field"><span>Category</span><select name="category" id="insp-category"></select></label>
+          <label class="field"><span>Garment or accessory</span><select name="item" id="insp-item"></select></label>
+        </div>` : `<label class="field"><span>Number of people</span><input name="guests" type="number" min="1" max="99" value="${esc(row.guests)}" required></label>`}
     ` : '';
+
+    const inspAccSet = new Set(rental ? rowAccessories(row) : []);
 
     if (rental) {
       const checkedHanded = row.confirmed === 1 ? row.handed_over !== 0 : row.start <= day;
@@ -1000,6 +1137,13 @@ function renderInspector() {
         <div class="field-row">
           <label class="field"><span>Event date <small>(opt.)</small></span><input name="event" type="date" value="${esc(row.event || '')}"></label>
           <label class="field"><span>Booked on</span><input name="booked_on" type="date" value="${esc(row.booked_on || day)}"></label>
+        </div>
+        <div class="desk-acc-block">
+          <div class="desk-acc-head">
+            <span>Included accessories <small>(Kian's pick)</small></span>
+            <span class="desk-acc-count" id="insp-acc-count" hidden></span>
+          </div>
+          <div class="desk-acc-grid" id="insp-acc-grid"></div>
         </div>
         <label class="field"><span>Rental price in ₱ <small>(optional)</small></span><input name="rental_price" type="number" min="1" max="1000000" step="1" value="${esc(row.rental_price ?? '')}" placeholder="Price on request"></label>
         <p class="balance-strip" id="insp-balance"></p>
@@ -1019,7 +1163,7 @@ function renderInspector() {
           </label>
         </div>
         <label class="check-field"><input type="checkbox" name="handed_over" value="1" ${checkedHanded ? 'checked' : ''}><span>Items handed over (mark currently rented)</span></label>
-        <label class="field"><span>Notes &amp; paired accessories</span><textarea name="message" maxlength="1000">${esc(row.message || '')}</textarea></label>
+        <label class="field"><span>Notes &amp; fitting details</span><textarea name="message" maxlength="1000">${esc(row.message || '')}</textarea></label>
         <p class="form-error" id="insp-error" role="status"></p>
         <div class="insp-actions">
           <button type="submit" class="btn-primary" id="insp-save" data-mode="${!editable || row.confirmed === 1 ? 'edit' : 'confirm'}">${!editable ? 'Save record changes' : row.confirmed === 1 ? 'Save booking updates' : inspectorEditFull ? 'Save & confirm booking' : 'Approve & confirm booking'}</button>
@@ -1087,6 +1231,26 @@ function renderInspector() {
         : `Down payment: ${peso(DOWN_PAYMENT)} · Remaining balance: Uncalculated · Refundable deposit (separate): ${peso(SECURITY_DEPOSIT)}`;
     };
     if (rental) {
+      if (showFullClientFields) {
+        populateCategoryAndPieces(editForm.querySelector('#insp-category'), editForm.querySelector('#insp-item'), row.item);
+      }
+      const syncInspAcc = () => {
+        const activeItem = editForm.elements.item?.value || row.item;
+        renderDeskAccessoryPicker({
+          gridEl: editForm.querySelector('#insp-acc-grid'),
+          countEl: editForm.querySelector('#insp-acc-count'),
+          selectedSet: inspAccSet,
+          mainItemId: activeItem,
+          start: editForm.elements.start.value,
+          end: editForm.elements.end.value,
+          excludeBookingId: row.id,
+          onChange: () => { inspectorDirty = true; },
+        });
+      };
+      syncInspAcc();
+      editForm.elements.start.addEventListener('input', syncInspAcc);
+      editForm.elements.end.addEventListener('input', syncInspAcc);
+      editForm.elements.item?.addEventListener('change', syncInspAcc);
       updateInspBalance();
       syncRentalDateBounds(editForm);
       editForm.elements.rental_price.oninput = () => { inspectorDirty = true; updateInspBalance(); };
@@ -1103,7 +1267,11 @@ function renderInspector() {
       saving = saveB.disabled = true;
       try {
         const fields = Object.fromEntries(new FormData(editForm));
-        if (rental) fields.handed_over = editForm.elements.handed_over.checked ? 1 : 0;
+        delete fields.category;
+        if (rental) {
+          fields.handed_over = editForm.elements.handed_over.checked ? 1 : 0;
+          fields.accessories = [...inspAccSet];
+        }
         let result;
         if (mode === 'confirm' && inspectorEditFull && row.confirmed === 0) {
           // Save client/piece edits first, then confirm booking cleanly
@@ -1197,10 +1365,12 @@ function renderInspector() {
     const priceLine = rental
       ? `Rental price: ${row.rental_price ? peso(row.rental_price) : 'Unset'} · Down payment: ${DOWN_LABELS[row.down_payment_status]} · Security deposit: ${DEPOSIT_LABELS[row.deposit_status]}`
       : `Session: ${fmtDateTime(row.slot)} to ${fmtTimeOnly(row.until || row.estimated_end)}`;
+    const histAccNames = rental ? accessoryNames(rowAccessories(row)) : [];
     summary.innerHTML = `
       <h4>History record</h4>
       <p class="balance-strip">${esc(priceLine)}</p>
       ${rental ? `<p class="form-hint">Dates: ${esc(fmtShortDate(row.start))} to ${esc(fmtShortDate(row.end))}${row.event ? ` · Event ${esc(fmtShortDate(row.event))}` : ''}</p>` : ''}
+      ${histAccNames.length ? `<p class="balance-strip"><strong>Included accessories:</strong> ${esc(histAccNames.join(', '))}</p>` : ''}
       ${row.message ? `<p class="balance-strip"><strong>Notes:</strong> ${esc(row.message)}</p>` : ''}
       <div class="insp-actions-row">
         <button type="button" class="btn-secondary" id="hist-edit-btn">Edit record</button>
@@ -1237,6 +1407,18 @@ function selectBooking(ref, openDrawer = false, editFull = false) {
 
 // === NEW BOOKING DIALOG ===
 let newDialogKind = 'rental';
+const newAccSet = new Set();
+function syncNewAccPicker() {
+  renderDeskAccessoryPicker({
+    gridEl: $('#new-acc-grid'),
+    countEl: $('#new-acc-count'),
+    selectedSet: newAccSet,
+    mainItemId: form.elements.item?.value || '',
+    start: form.elements.start?.value || '',
+    end: form.elements.end?.value || '',
+    excludeBookingId: 0,
+  });
+}
 function setNewDialogKind(kind) {
   newDialogKind = kind;
   $$('[data-new-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.newKind === kind)));
@@ -1258,15 +1440,17 @@ function updateNewBalancePreview() {
 
 function openNewDialog(kind = 'rental', preselectItemId = null) {
   form.reset();
+  newAccSet.clear();
   setNewDialogKind(kind);
   const day = manilaToday();
   form.elements.booked_on.value = day;
   form.elements.start.value = day;
   form.elements.end.value = addDays(day, 3);
-  if (preselectItemId) form.elements.item.value = preselectItemId;
+  populateCategoryAndPieces($('#new-category'), form.elements.namedItem('item'), preselectItemId);
   form.elements.down_payment_status.value = 'unverified';
   form.elements.deposit_status.value = 'unverified';
   form.elements.handed_over.checked = false;
+  syncNewAccPicker();
   updateNewBalancePreview();
   $('#edit-status').textContent = '';
   editor.showModal();
@@ -1355,6 +1539,9 @@ searchInput.oninput = () => { searchQuery = searchInput.value; render(); };
 $('#close').onclick = () => editor.close();
 $('#cancel-dialog').onclick = () => editor.close();
 syncRentalDateBounds(form);
+form.elements.start.addEventListener('input', syncNewAccPicker);
+form.elements.end.addEventListener('input', syncNewAccPicker);
+form.elements.item.addEventListener('change', syncNewAccPicker);
 form.elements.rental_price.oninput = updateNewBalancePreview;
 form.onsubmit = async e => {
   e.preventDefault();
@@ -1363,9 +1550,11 @@ form.onsubmit = async e => {
   $('#edit-status').textContent = '';
   try {
     const payload = { ...Object.fromEntries(new FormData(form)), kind: newDialogKind, action: 'add' };
+    delete payload.category;
     if (newDialogKind === 'rental') {
       payload.handed_over = form.elements.handed_over.checked ? 1 : 0;
       payload.size = catalog.get(payload.item)[3];
+      payload.accessories = [...newAccSet];
     }
     const result = await api(payload);
     editor.close();
@@ -1499,9 +1688,7 @@ async function bootDesk() {
   records = data;
   catalogList = items;
   catalog = new Map(items.map(item => [item[0], item]));
-  form.elements.namedItem('item').replaceChildren(
-    ...items.map(item => new Option(`${item[1]} · ${sizeLabel(item[3])}`, item[0]))
-  );
+  populateCategoryAndPieces($('#new-category'), form.elements.namedItem('item'));
 
   knownPendingKeys = new Set([
     ...records.rentals.filter(r => r.confirmed === 0).map(r => 'rental:' + r.id),

@@ -1,8 +1,8 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#181916"><link rel="icon" href="assets/seal.webp"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css?v=showcase-5"><title>KCreation — Fashion & Makeup by Kian Carlos Mata</title></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#181916"><link rel="icon" href="assets/seal.webp"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css?v=showcase-6"><title>KCreation — Fashion & Makeup by Kian Carlos Mata</title></head><body>
 <a class="skip" href="#wardrobe">Skip to wardrobe</a><header><a href="#top" class="housemark" aria-label="KCreation and KCollection by Kian Carlos Mata"><span class="ligature" aria-hidden="true">K<b>C</b></span><span class="house-name">KCreation<br>&amp; KCollection<span class="house-byline">by Kian Carlos Mata</span></span></a><nav aria-label="Main navigation"><a href="#wardrobe">Wardrobe</a><a href="#accessories">Accessories</a><a href="#films">Makeup films</a><a href="#contact">Contact</a></nav></header>
 <main id="top"><section class="hero"><div class="intro"><h1 id="collection-heading"><span id="collection-name">Barong,</span> <i>in motion.</i></h1><p class="lead">Explore the embroidery, cut, metalwork and drape of Kian’s rental collection.</p><div id="filters" role="group" aria-label="Choose a collection for the 3D viewer"></div></div>
 <figure class="exhibit"><div class="runway"><button id="prev-look" aria-label="Previous outfit">‹</button><div id="stage" tabindex="0" aria-label="Interactive 3D showcase. Drag horizontally or use the arrow keys to rotate a full turn."><div class="orbit"></div><img id="fallback" src="assets/classic1-form.webp" alt="Gilded floral barong"><canvas id="model" aria-hidden="true"></canvas><div id="feature-pins"></div><div id="fabric-loupe" role="status" hidden><div class="swatch"></div><span></span></div></div><button id="next-look" aria-label="Next outfit">›</button></div><figcaption><div><small id="stageType">Classic Barong</small><strong id="stageName" aria-live="polite">Gilded floral barong</strong></div><div class="turn"><button class="inspect" id="reverse">View back</button><button class="inspect" id="magnify" aria-pressed="false">Fabric detail</button><button id="left" aria-label="Turn garment left">↶</button><button id="right" aria-label="Turn garment right">↷</button></div></figcaption><div id="detail-options" role="group" aria-label="Front piece details"></div><p id="view-note"></p></figure></section>
-<section class="wardrobe" id="wardrobe"><div class="sectionTitle wardrobe-head"><div><small class="section-kicker">Curated archive</small><h2>The wardrobe</h2></div><p id="collection-summary" class="collection-summary" aria-live="polite">Showing 12 pieces · Barong</p></div><div class="collection-dock" role="region" aria-label="Filter wardrobe collection"><div id="collection-rail" class="collection-rail" role="tablist" aria-label="Wardrobe collections"><span class="rail-indicator" aria-hidden="true"></span></div><label class="collection-select sr-only">Collection<select id="collection-choice"><option>Barong</option><option>Modern Barong</option><option>Classic Barong</option><option>Formal Wear</option><option>Statement &amp; Creative Wear</option><option>Accessories</option></select></label></div><div class="grid" id="cards"></div><div class="accessories-section" id="accessories" aria-labelledby="accessories-heading"><div class="sectionTitle accessories-title"><div><small class="section-kicker">Complete the look</small><h2 id="accessories-heading">Accessories</h2></div><p>Statement headpieces, embossed cuffs, finger armor, earrings, and gilded lace pamaypay available to pair with your rental.</p></div><div class="grid" id="accessories-cards"></div></div></section>
+<section class="wardrobe" id="wardrobe"><div class="sectionTitle wardrobe-head"><div><small class="section-kicker">Curated archive</small><h2>The wardrobe</h2></div><p id="collection-summary" class="collection-summary" aria-live="polite">Showing 12 pieces · Barong</p></div><div class="collection-dock" role="region" aria-label="Filter wardrobe collection"><div id="collection-rail" class="collection-rail" role="tablist" aria-label="Wardrobe collections"><span class="rail-indicator" aria-hidden="true"></span></div><label class="collection-select sr-only">Collection<select id="collection-choice"><option>Barong</option><option>Modern Barong</option><option>Classic Barong</option><option>Formal Wear</option><option>Statement &amp; Creative Wear</option><option>Accessories</option></select></label></div><div class="grid" id="cards"></div><div class="accessories-section" id="accessories" aria-labelledby="accessories-heading"><div class="sectionTitle accessories-title"><div><small class="section-kicker">Complete the look</small><h2 id="accessories-heading">Accessories</h2></div><p>Statement headpieces, embossed cuffs, finger armor, earrings, and gilded lace pamaypay. Rent on its own or match with any outfit.</p></div><div class="grid" id="accessories-cards"></div></div></section>
 <section id="films" class="makeup-opening" aria-labelledby="makeup-opening-title">
   <div class="makeup-opening-copy">
     <h2 id="makeup-opening-title">Makeup <i>artistry.</i></h2>
@@ -127,7 +127,7 @@
   <form id="booking" class="req-body" novalidate>
     <section class="req-section">
       <h3 class="req-heading">Rental schedule</h3>
-      <p id="blocked" class="req-blocked"></p>
+      <div id="blocked" class="req-blocked" hidden></div>
       <div class="req-two-col">
         <label class="req-field"><span>Size</span><select name="size"></select></label>
         <label class="req-field"><span>Event date <small>(optional)</small></span><input type="date" name="event"></label>
@@ -136,7 +136,16 @@
         <label class="req-field"><span>Rental start</span><input type="date" name="start" required></label>
         <label class="req-field"><span>Rental end</span><input type="date" name="end" required></label>
       </div>
+      <p id="date-conflict-note" class="date-conflict-note" role="alert" hidden></p>
       <p id="return-due-note" class="return-due-note" hidden></p>
+    </section>
+    <section id="acc-picker-section" class="req-section acc-picker-section">
+      <div class="acc-picker-head">
+        <h3 id="acc-picker-title" class="req-heading">Match with accessories</h3>
+        <span id="acc-picker-count" class="acc-picker-count" hidden></span>
+      </div>
+      <p id="acc-picker-note" class="acc-picker-note"></p>
+      <div id="acc-picker-grid" class="acc-picker-grid" role="group" aria-labelledby="acc-picker-title"></div>
     </section>
     <section class="req-section">
       <h3 class="req-heading">Contact information</h3>
@@ -144,7 +153,7 @@
         <label class="req-field"><span>Full name</span><input name="name" autocomplete="name" placeholder="Juan Dela Cruz" maxlength="100" required></label>
         <label class="req-field"><span>Phone, email, or chat handle</span><input name="contact" placeholder="09XX / Messenger / Email" maxlength="160" required></label>
       </div>
-      <label class="req-field"><span>Notes or measurements <small>(optional)</small></span><textarea name="message" placeholder="Fitting requests, accessories, or pickup notes" maxlength="1000"></textarea></label>
+      <label class="req-field"><span>Notes or measurements <small>(optional)</small></span><textarea name="message" placeholder="Fitting requests, styling preferences, or pickup notes" maxlength="1000"></textarea></label>
     </section>
     <section class="req-box booking-summary" aria-labelledby="summary-heading">
       <div class="summary-head">
@@ -153,6 +162,7 @@
       </div>
       <dl class="summary-breakdown">
         <div><dt>Rental price</dt><dd id="summary-rental-price">Price on request</dd></div>
+        <div id="summary-accessories-row" hidden><dt>Matched accessories</dt><dd id="summary-accessories"></dd></div>
         <div><dt>Down payment (required to reserve)</dt><dd id="summary-down-payment">₱500</dd></div>
         <div><dt>Remaining rental balance</dt><dd id="summary-balance">Uncalculated until rental price is confirmed</dd></div>
         <div><dt>Refundable security deposit (separate)</dt><dd id="summary-deposit">₱1,000</dd></div>
@@ -183,4 +193,4 @@
       </div>
     </div>
   </form>
-</dialog><script type="module" src="app.js?v=showcase-5"></script></body></html>
+</dialog><script type="module" src="app.js?v=showcase-6"></script></body></html>

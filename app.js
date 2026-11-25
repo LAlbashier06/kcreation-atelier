@@ -70,14 +70,55 @@ function syncCollectionRail(activeValue,{scroll=false}={}){
 if(rail)new ResizeObserver(()=>syncCollectionRail($('#collection-choice').value)).observe(rail);
 const DOWN_PAYMENT=500,SECURITY_DEPOSIT=1000,DEPOSIT_QR_SRC='assets/gcash-deposit-qr.png',CONFIRMED_RECIPIENT_NAME='Jocelyn Mata';
 const peso=amount=>'₱'+Number(amount).toLocaleString('en-PH');
+const catalogById=new Map(items.map(i=>[i[0],i]));
+const accessoryItems=items.filter(i=>i[2]==='Accessories');
+const selectedAccessories=new Set();
 function itemPrice(item){const raw=item?.[6];return typeof raw==='number'&&Number.isFinite(raw)&&raw>0?raw:null}
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 function addDays(day,days){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10)}
 function nextDay(day){return addDays(day,1)}
-function currentStatus(id){
-  const now=today(),dates=reserved.filter(b=>b.item===id&&b.handed_over!==0).sort((a,b)=>a.start.localeCompare(b.start));let free=now;
+function fmtDate(iso){
+  if(!iso)return '';
+  const d=new Date(iso+'T12:00:00Z');
+  const opts={month:'short',day:'numeric',timeZone:'UTC'};
+  if(iso.slice(0,4)!==today().slice(0,4))opts.year='numeric';
+  return new Intl.DateTimeFormat('en-PH',opts).format(d);
+}
+function nextFreeFrom(id,fromDay){
+  const dates=reserved.filter(b=>b.item===id).sort((a,b)=>a.start.localeCompare(b.start));
+  let free=fromDay;
   for(const b of dates)if(b.start<=free&&b.end>=free)free=nextDay(b.end);
-  return free===now?'Request dates':'Rented now · Next available '+free;
+  return free;
+}
+function itemAvailInfo(id,day=today()){
+  const all=reserved.filter(b=>b.item===id).sort((a,b)=>a.start.localeCompare(b.start));
+  const activeOut=all.find(b=>b.handed_over!==0&&b.start<=day&&b.end>=day)||null;
+  const upcoming=all.filter(b=>b.end>=day);
+  const nextFree=nextFreeFrom(id,day);
+  return {
+    activeOut,
+    upcoming,
+    nextFree,
+    conflictFor(start,end){
+      if(!start||!end||start>end)return null;
+      const hit=all.find(b=>b.start<=end&&b.end>=start);
+      if(!hit)return null;
+      return {...hit,nextFree:nextFreeFrom(id,hit.start)};
+    },
+  };
+}
+function currentStatus(id){
+  const info=itemAvailInfo(id);
+  if(info.activeOut){
+    const isAcc=catalogById.get(id)?.[2]==='Accessories';
+    const note=isAcc&&info.activeOut.bundled_with?'Rented now (with outfit)':'Rented now';
+    return {state:'out',text:`${note} · Available ${fmtDate(info.nextFree)}`};
+  }
+  if(info.upcoming.length){
+    const u=info.upcoming[0];
+    return {state:'reserved',text:`Reserved ${fmtDate(u.start)}–${fmtDate(u.end)} · Other dates open`};
+  }
+  return {state:'open',text:''};
 }
 function buttons(el,options,active,cb){el.replaceChildren();for(const text of options){const b=document.createElement('button');b.textContent=text;b.setAttribute('aria-pressed',String(text===active));b.onclick=()=>cb(text);el.append(b)}}
 let current=items.find(item=>item[0]==='classic1');
@@ -159,6 +200,81 @@ function updateBookingSummary(item){
   $('#summary-down-payment').textContent=peso(DOWN_PAYMENT);
   $('#summary-deposit').textContent=peso(SECURITY_DEPOSIT);
   $('#summary-balance').textContent=price?peso(Math.max(0,price-DOWN_PAYMENT)):'Uncalculated until rental price is confirmed';
+  const accRow=$('#summary-accessories-row'),accDd=$('#summary-accessories');
+  if(accRow&&accDd){
+    const names=[...selectedAccessories].map(id=>catalogById.get(id)?.[1]||id);
+    if(names.length){
+      const suffix=item?.[2]==='Accessories'?' (added to request)':' (included, subject to Kian’s confirmation)';
+      accDd.textContent=names.join(', ')+suffix;
+      accRow.hidden=false;
+    }else{
+      accRow.hidden=true;
+      accDd.textContent='';
+    }
+  }
+}
+function renderAccessoryPicker(){
+  const sec=$('#acc-picker-section'),grid=$('#acc-picker-grid'),title=$('#acc-picker-title'),note=$('#acc-picker-note'),countEl=$('#acc-picker-count');
+  if(!sec||!grid||!selected)return;
+  const isAccessory=selected[2]==='Accessories';
+  const f=$('#booking'),start=f.start.value,end=f.end.value;
+  title.textContent=isAccessory?'Add more accessories':'Match with accessories';
+  note.textContent=isAccessory
+    ?'Optional. Leave unchecked to rent this piece on its own, or add other available accessories to the same request.'
+    :'Optional. Included with your outfit rental (subject to Kian’s confirmation). Kian can also adjust or recommend compatible accessories for your look.';
+  const list=accessoryItems.filter(a=>a[0]!==selected[0]);
+  grid.replaceChildren();
+  for(const acc of list){
+    const [accId,accName]=acc;
+    const info=itemAvailInfo(accId);
+    const conflict=info.conflictFor(start,end);
+    if(conflict)selectedAccessories.delete(accId);
+    const checked=selectedAccessories.has(accId);
+    const label=document.createElement('label');
+    label.className='acc-tile'+(checked?' is-checked':'')+(conflict?' is-conflict':'');
+    let statusText='Available',tone='open';
+    if(conflict){
+      statusText=`Booked ${fmtDate(conflict.start)}–${fmtDate(conflict.end)} · Avail. ${fmtDate(conflict.nextFree)}`;
+      tone='conflict';
+    }else if(info.activeOut){
+      statusText=start&&end&&start<=end
+        ?'Rented now · Open for your dates'
+        :`Rented now · Avail. ${fmtDate(info.nextFree)}`;
+      tone='out';
+    }else if(info.upcoming.length){
+      const u=info.upcoming[0];
+      statusText=start&&end&&start<=end
+        ?`Open for your dates`
+        :`Reserved ${fmtDate(u.start)}–${fmtDate(u.end)} · Other dates open`;
+      tone=start&&end&&start<=end?'open':'reserved';
+    }
+    const thumb=document.createElement('span');thumb.className='acc-tile-thumb';
+    const img=document.createElement('img');img.src='assets/'+accId+'-form.webp';img.alt='';img.loading='lazy';
+    thumb.append(img);
+    const copy=document.createElement('span');copy.className='acc-tile-copy';
+    const nameEl=document.createElement('span');nameEl.className='acc-tile-name';nameEl.textContent=accName;
+    const stEl=document.createElement('span');stEl.className='acc-tile-status';stEl.dataset.tone=tone;stEl.textContent=statusText;
+    copy.append(nameEl,stEl);
+    const cb=document.createElement('input');cb.type='checkbox';cb.value=accId;cb.checked=checked;cb.disabled=Boolean(conflict);
+    cb.onchange=()=>{
+      if(cb.checked)selectedAccessories.add(accId);
+      else selectedAccessories.delete(accId);
+      label.classList.toggle('is-checked',cb.checked);
+      updateAccessoryCount();
+      updateBookingSummary(selected);
+    };
+    label.append(thumb,copy,cb);
+    grid.append(label);
+  }
+  updateAccessoryCount();
+  updateBookingSummary(selected);
+}
+function updateAccessoryCount(){
+  const countEl=$('#acc-picker-count');
+  if(!countEl)return;
+  const n=selectedAccessories.size;
+  countEl.hidden=n===0;
+  countEl.textContent=n===1?'1 selected':`${n} selected`;
 }
 function updateReturnDueNote(){
   const f=$('#booking'),note=$('#return-due-note'),ev=f.event.value;
@@ -317,7 +433,7 @@ $('#makeup-guests')?.addEventListener('input',updateGuestCaption);
 let rentalSlider,makeupSlider;
 function openBooking(item){
   selected=item;
-  showReservedDates();
+  selectedAccessories.clear();
   const f=$('#booking');f.reset();$('#rentBadge').textContent='Rental request';$('#rentName').textContent=item[1];
   const thumb=$('#rentThumb');if(thumb){thumb.src='assets/'+item[0]+'-form.webp';thumb.alt=item[1]}
   const submeta=$('#rentSubmeta');if(submeta){const sz=item[3]==='One size'?item[3]:'Size '+item[3];submeta.textContent=item[2]+' · '+sz}
@@ -325,6 +441,8 @@ function openBooking(item){
   f.size.replaceChildren(new Option(item[3],item[3]));
   for(const k of ['start','end','event'])f.elements[k].min=today();
   f.event.max='';
+  showReservedDates();
+  renderAccessoryPicker();
   updateBookingSummary(item);
   updateReturnDueNote();
   configureDepositQr();
@@ -333,7 +451,7 @@ function openBooking(item){
   $('#rent').showModal();
   requestAnimationFrame(()=>rentalSlider?.reset());
 }
-$('#booking').oninput=()=>{const f=$('#booking');f.end.min=f.start.value||today();f.event.min=f.start.value||today();f.event.max=f.end.value;updateReturnDueNote();$('#bookStatus').textContent=''};
+$('#booking').oninput=()=>{const f=$('#booking');f.end.min=f.start.value||today();f.event.min=f.start.value||today();f.event.max=f.end.value;showReservedDates();renderAccessoryPicker();updateReturnDueNote();$('#bookStatus').textContent=''};
 function openMakeupBooking(){
   const f=$('#makeup-form');f.reset();f.elements.slot.min=today()+'T00:00';
   updateGuestCaption();
@@ -390,11 +508,20 @@ async function postForm(form,endpoint,status,extra,onSuccess){
     return false;
   }
 }
-rentalSlider=setupSlideConfirm($('#booking'),()=>postForm($('#booking'),'request','#bookStatus',()=>({item:selected[0]}),data=>{
-  const label=data.status_label||'Rental Request Received';
-  $('#rentBadge').textContent=label;
-  const pill=$('#summary-status');pill.textContent=label;pill.dataset.state='received';
-}));
+rentalSlider=setupSlideConfirm($('#booking'),()=>{
+  const f=$('#booking');
+  const mainConflict=selected?itemAvailInfo(selected[0]).conflictFor(f.start.value,f.end.value):null;
+  if(mainConflict){
+    $('#bookStatus').textContent=`${selected[1]} is already reserved from ${fmtDate(mainConflict.start)} to ${fmtDate(mainConflict.end)} (next available ${fmtDate(mainConflict.nextFree)}). Choose other available dates.`;
+    return false;
+  }
+  return postForm(f,'request','#bookStatus',()=>({item:selected[0],accessories:[...selectedAccessories]}),data=>{
+    const label=data.status_label||'Rental Request Received';
+    $('#rentBadge').textContent=label;
+    const pill=$('#summary-status');pill.textContent=label;pill.dataset.state='received';
+    refreshAvailability();
+  });
+});
 makeupSlider=setupSlideConfirm($('#makeup-form'),()=>postForm($('#makeup-form'),'appointment','#makeup-status',()=>({})));
 document.querySelectorAll('dialog .close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 const comparison=$('#comparison'),wipe=$('#wipe');
@@ -431,15 +558,50 @@ function film(n){mode(true);const num=String(n).padStart(2,'0'),v=$('#player');v
 }
 function updateAvailability(card){
   const badge=card.querySelector('.avail');
-  const label=currentStatus(card.dataset.item);
-  if(badge.textContent!==label)badge.textContent=label;
-  badge.hidden=label==='Request dates';
+  const st=currentStatus(card.dataset.item);
+  if(badge.textContent!==st.text)badge.textContent=st.text;
+  badge.dataset.state=st.state;
+  badge.hidden=!st.text;
 }
 function showReservedDates(){
-  const blocks=reserved.filter(b=>b.item===selected[0]&&b.end>=today())
-    .sort((a,b)=>a.start.localeCompare(b.start)).map(b=>b.start+' – '+b.end);
-  const label=blocks.length?'Reserved dates: '+blocks.join(', '):'';
-  if($('#blocked').textContent!==label)$('#blocked').textContent=label;
+  if(!selected)return;
+  const box=$('#blocked'),conflictEl=$('#date-conflict-note');
+  const info=itemAvailInfo(selected[0]);
+  const isAccessory=selected[2]==='Accessories';
+  box.replaceChildren();
+  if(info.activeOut){
+    const lead=document.createElement('div');
+    const strong=document.createElement('strong');
+    strong.textContent=`Rented for now · Next available ${fmtDate(info.nextFree)}.`;
+    const bundledName=info.activeOut.bundled_with?catalogById.get(info.activeOut.bundled_with)?.[1]:null;
+    const rest=bundledName
+      ?` Currently paired with ${bundledName}. You can still request this ${isAccessory?'accessory':'piece'} for other available dates.`
+      :` You can still request this ${isAccessory?'accessory':'piece'} for other available dates.`;
+    lead.append(strong,document.createTextNode(rest));
+    box.append(lead);
+  }
+  if(info.upcoming.length){
+    const line=document.createElement('div');
+    line.className='req-blocked-dates';
+    const ranges=info.upcoming.map(b=>`${fmtDate(b.start)} to ${fmtDate(b.end)}`).join(', ');
+    line.textContent=info.activeOut
+      ?`Reserved dates: ${ranges}`
+      :`Reserved dates: ${ranges}. Other dates are open to request.`;
+    box.append(line);
+  }
+  box.dataset.tone=info.activeOut?'out':'reserved';
+  box.hidden=!info.activeOut&&!info.upcoming.length;
+  if(conflictEl){
+    const f=$('#booking');
+    const hit=info.conflictFor(f.start.value,f.end.value);
+    if(hit){
+      conflictEl.textContent=`${selected[1]} is reserved from ${fmtDate(hit.start)} to ${fmtDate(hit.end)} (next available ${fmtDate(hit.nextFree)}). Pick other open dates to continue.`;
+      conflictEl.hidden=false;
+    }else{
+      conflictEl.hidden=true;
+      conflictEl.textContent='';
+    }
+  }
 }
 let refreshing=false;
 async function refreshAvailability(){
@@ -450,7 +612,7 @@ async function refreshAvailability(){
     if(!response.ok)return;
     reserved=await response.json();
     document.querySelectorAll('.card[data-item]').forEach(updateAvailability);
-    if($('#rent').open)showReservedDates();
+    if($('#rent').open){showReservedDates();renderAccessoryPicker();}
   } catch {
     // Keep the last availability until the server responds again.
   } finally {refreshing=false}

@@ -78,6 +78,49 @@ function catalogPrice(catalog, itemId) {
   return null;
 }
 
+function addDaysIso(iso, days) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function parseAccessories(catalog, raw, excludeItem = null) {
+  if (raw == null || raw === '') return [];
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      throw new Error('Choose valid accessories from the KCreation catalog.');
+    }
+  }
+  if (!Array.isArray(list) || list.length > 20) {
+    throw new Error('Choose valid accessories from the KCreation catalog.');
+  }
+  const out = [];
+  const seen = new Set();
+  for (const entry of list) {
+    if (typeof entry !== 'string') throw new Error('Choose valid accessories from the KCreation catalog.');
+    const accId = entry.trim();
+    if (!accId || accId === excludeItem || seen.has(accId)) continue;
+    const cat = catalog.get(accId);
+    if (!cat || cat[2] !== 'Accessories') {
+      throw new Error('Choose valid accessories from the KCreation catalog.');
+    }
+    seen.add(accId);
+    out.push(accId);
+  }
+  return out;
+}
+
+function storedAccessories(catalog, raw, excludeItem = null) {
+  try {
+    return parseAccessories(catalog, raw, excludeItem);
+  } catch {
+    return [];
+  }
+}
+
 function parseFields(payload, limits) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('Invalid request.');
@@ -196,12 +239,26 @@ function parseRentalMeta(payload, { catalog, owner = false, itemId = null, exist
   return { booked_on, rental_price, down_payment_status, deposit_status, handed_over };
 }
 
-async function checkRentalConflict(db, row, exclude = 0) {
-  const hit = await db
-    .prepare('SELECT 1 FROM requests WHERE confirmed=1 AND id!=? AND item=? AND size=? AND start<=? AND end>=? LIMIT 1')
-    .bind(exclude, row.item, row.size, row.end, row.start)
-    .first();
-  if (hit) throw new Error('That garment is already reserved for part of those dates.');
+async function checkRentalConflict(db, catalog, row, exclude = 0) {
+  const accList = storedAccessories(catalog, row.accessories, row.item);
+  const wanted = [row.item, ...accList];
+  const { results } = await db
+    .prepare('SELECT item,start,end,accessories FROM requests WHERE confirmed=1 AND id!=? AND start<=? AND end>=?')
+    .bind(exclude, row.end, row.start)
+    .all();
+  for (const other of results) {
+    const taken = new Set([other.item, ...storedAccessories(catalog, other.accessories, other.item)]);
+    for (const pieceId of wanted) {
+      if (taken.has(pieceId)) {
+        const name = catalog.get(pieceId)?.[1] ?? pieceId;
+        const nxt = addDaysIso(other.end, 1);
+        if (pieceId === row.item) {
+          throw new Error(`${name} is already reserved from ${other.start} to ${other.end} (next available ${nxt}).`);
+        }
+        throw new Error(`${name} is already reserved from ${other.start} to ${other.end} (next available ${nxt}). Choose other dates or uncheck it.`);
+      }
+    }
+  }
 }
 
 async function checkMakeupConflict(db, row, exclude = 0) {
@@ -219,23 +276,26 @@ async function saveRental(db, catalog, payload, owner = false) {
   if (!cat || base.size !== cat[3]) throw new Error('Choose a listed garment and size.');
   const dates = parseRentalDates(payload, owner);
   const meta = parseRentalMeta(payload, { catalog, owner, itemId: base.item });
+  const accessoriesList = parseAccessories(catalog, payload.accessories, base.item);
   const row = {
     ...base,
     ...dates,
     ...meta,
+    accessories: JSON.stringify(accessoriesList),
+    accessoriesList,
     source: sourceFor(payload, owner),
     confirmed: owner ? 1 : 0,
   };
-  await checkRentalConflict(db, row);
+  await checkRentalConflict(db, catalog, row);
   const res = await db
     .prepare(
-      'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over) ' +
-      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+      'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over,accessories) ' +
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
     )
     .bind(
       row.item, row.size, row.start, row.end, row.event,
       row.name, row.contact, row.message, row.source, row.confirmed,
-      row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over
+      row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories
     )
     .run();
   return { id: Number(res.meta.last_row_id), row };
@@ -287,13 +347,16 @@ async function confirmRental(db, catalog, id, payload) {
     if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new Error('Check the message field.');
     message = payload.message.trim();
   }
-  const row = { ...existing, ...dates, ...meta, message };
-  await checkRentalConflict(db, row, id);
+  const accList = 'accessories' in payload
+    ? parseAccessories(catalog, payload.accessories, existing.item)
+    : storedAccessories(catalog, existing.accessories, existing.item);
+  const row = { ...existing, ...dates, ...meta, message, accessories: JSON.stringify(accList) };
+  await checkRentalConflict(db, catalog, row, id);
   await db
     .prepare(
-      'UPDATE requests SET confirmed=1,start=?,end=?,event=?,message=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=? WHERE id=?'
+      'UPDATE requests SET confirmed=1,start=?,end=?,event=?,message=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? WHERE id=?'
     )
-    .bind(row.start, row.end, row.event, row.message, row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, id)
+    .bind(row.start, row.end, row.event, row.message, row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories, id)
     .run();
 }
 
@@ -338,6 +401,10 @@ async function updateBooking(db, catalog, kind, id, payload) {
       row.item = itemId;
       row.size = cat[3];
     }
+    const accList = 'accessories' in payload
+      ? parseAccessories(catalog, payload.accessories, row.item)
+      : storedAccessories(catalog, row.accessories, row.item);
+    row.accessories = JSON.stringify(accList);
     if ('start' in payload || 'end' in payload || 'event' in payload) {
       Object.assign(row, parseRentalDates({
         start: payload.start ?? row.start,
@@ -346,14 +413,14 @@ async function updateBooking(db, catalog, kind, id, payload) {
       }, true));
     }
     Object.assign(row, parseRentalMeta(payload, { catalog, owner: true, itemId: row.item, existing: row }));
-    if (row.confirmed === 1) await checkRentalConflict(db, row, id);
+    if (row.confirmed === 1) await checkRentalConflict(db, catalog, row, id);
     await db
       .prepare(
-        'UPDATE requests SET item=?,size=?,start=?,end=?,event=?,name=?,contact=?,message=?,source=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=? WHERE id=?'
+        'UPDATE requests SET item=?,size=?,start=?,end=?,event=?,name=?,contact=?,message=?,source=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? WHERE id=?'
       )
       .bind(
         row.item, row.size, row.start, row.end, row.event, row.name, row.contact, row.message, row.source,
-        row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, id
+        row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories, id
       )
       .run();
   } else {
@@ -454,6 +521,10 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
     ? `Pickup: ${row.start} | Return: ${row.end}${row.event ? ` | Event: ${row.event}` : ''}`
     : `Requested time (PHT): ${row.slot.replace('T', ' at ')}`;
 
+  const accNames = isRental && Array.isArray(row.accessoriesList) && row.accessoriesList.length
+    ? row.accessoriesList.map(accId => catalog.get(accId)?.[1] ?? accId)
+    : [];
+
   const html = `
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#181916;line-height:1.5;">
       <div style="background:#181916;color:#f6f2e9;padding:18px 22px;border-radius:8px 8px 0 0;">
@@ -462,6 +533,7 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
       </div>
       <div style="border:1px solid #e4dfd3;border-top:0;padding:20px 22px;border-radius:0 0 8px 8px;background:#ffffff;">
         <h2 style="margin:0 0 12px;font-size:18px;">${escapeHtml(pieceLabel)}</h2>
+        ${accNames.length ? `<p style="margin:0 0 8px;"><strong>Requested accessories:</strong> ${escapeHtml(accNames.join(', '))} <span style="color:#6c6659;">(included with outfit, confirm compatibility in Studio Desk)</span></p>` : ''}
         <p style="margin:0 0 8px;"><strong>Client:</strong> ${escapeHtml(row.name)}</p>
         <p style="margin:0 0 8px;"><strong>Contact:</strong> ${escapeHtml(row.contact)}</p>
         <p style="margin:0 0 8px;"><strong>Schedule:</strong> ${escapeHtml(scheduleLine)}</p>
@@ -492,12 +564,34 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    // Public availability endpoint
+    // Public availability endpoint (expands paired accessories so both standalone & bundled rentals show live availability)
     if (request.method === 'GET' && pathname === '/availability') {
-      const { results } = await env.DB
-        .prepare('SELECT item,size,start,end,handed_over FROM requests WHERE confirmed=1')
-        .all();
-      return json(200, results);
+      const [catalog, { results }] = await Promise.all([
+        getCatalog(env, url.origin),
+        env.DB.prepare('SELECT item,size,start,end,handed_over,accessories FROM requests WHERE confirmed=1').all(),
+      ]);
+      const expanded = [];
+      for (const row of results) {
+        expanded.push({
+          item: row.item,
+          size: row.size,
+          start: row.start,
+          end: row.end,
+          handed_over: row.handed_over,
+          bundled_with: null,
+        });
+        for (const accId of storedAccessories(catalog, row.accessories, row.item)) {
+          expanded.push({
+            item: accId,
+            size: catalog.get(accId)?.[3] ?? 'One size',
+            start: row.start,
+            end: row.end,
+            handed_over: row.handed_over,
+            bundled_with: row.item,
+          });
+        }
+      }
+      return json(200, expanded);
     }
 
     // Owner API: GET /owner/bookings
@@ -508,11 +602,16 @@ export default {
           : 'Sign in with your Studio Desk passcode to continue.';
         return json(401, { message: msg });
       }
-      const [rentals, makeup] = await Promise.all([
+      const [catalog, rentals, makeup] = await Promise.all([
+        getCatalog(env, url.origin),
         env.DB.prepare('SELECT * FROM requests ORDER BY id DESC').all(),
         env.DB.prepare(`SELECT *, ${MAKEUP_END} AS estimated_end FROM appointments ORDER BY id DESC`).all(),
       ]);
-      return json(200, { rentals: rentals.results, makeup: makeup.results });
+      const normalizedRentals = rentals.results.map(r => ({
+        ...r,
+        accessories: storedAccessories(catalog, r.accessories, r.item),
+      }));
+      return json(200, { rentals: normalizedRentals, makeup: makeup.results });
     }
 
     // Mutating POST routes

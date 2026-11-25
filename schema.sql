@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS requests (
   rental_price INTEGER,
   down_payment_status TEXT NOT NULL DEFAULT 'unverified',
   deposit_status TEXT NOT NULL DEFAULT 'unverified',
-  handed_over INTEGER NOT NULL DEFAULT 1
+  handed_over INTEGER NOT NULL DEFAULT 1,
+  accessories TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS appointments (

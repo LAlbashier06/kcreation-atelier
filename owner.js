@@ -972,9 +972,12 @@ function defaultNotifyMode(row) {
   if (row.confirmed === 0 && row.kind === 'rental') return 'gcash';
   return 'confirm';
 }
-function parseContactChannels(contact) {
+function parseContactChannels(contact, explicitEmail = '') {
   const trimmed = (contact || '').trim();
-  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed : '';
+  const cleanExplicit = (explicitEmail || '').trim();
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanExplicit)
+    ? cleanExplicit
+    : (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed : '');
   const rawDigits = trimmed.replace(/[^+\d]/g, '');
   const phone = rawDigits.length >= 10 ? rawDigits : '';
   return { email, phone };
@@ -989,8 +992,8 @@ async function copyText(text, label) {
   }
 }
 
-function contactActionsHtml(contact) {
-  const { email, phone } = parseContactChannels(contact);
+function contactActionsHtml(contact, explicitEmail = '') {
+  const { email, phone } = parseContactChannels(contact, explicitEmail);
   const links = [];
   if (phone) {
     links.push(`<a class="quick-link" href="tel:${esc(phone)}">Call</a>`);
@@ -1084,7 +1087,7 @@ function renderInspector() {
 
   const activeNotifyMode = defaultNotifyMode(row);
   const activeHint = notifyHint && notifyHint.kind === row.kind && notifyHint.id === row.id ? notifyHint.text : '';
-  const { email: clientEmail, phone: clientPhone } = parseContactChannels(row.contact);
+  const { email: clientEmail, phone: clientPhone } = parseContactChannels(row.contact, row.email);
   const notifyModes = rental
     ? [['confirm', 'Confirmed'], ['gcash', 'GCash'], ['decline', 'Declined'], ['return', 'Return']]
     : [['confirm', 'Confirmed'], ['decline', 'Declined'], ['reminder', 'Reminder']];
@@ -1110,10 +1113,10 @@ function renderInspector() {
       <div class="client-row">
         <div>
           <strong>${esc(row.name)}</strong>
-          <span>${esc(row.contact)}</span>
+          <span>${esc(row.contact)}${row.email && row.email !== row.contact ? ` · ${esc(row.email)}` : ''}</span>
         </div>
       </div>
-      <div class="quick-links">${contactActionsHtml(row.contact)}</div>
+      <div class="quick-links">${contactActionsHtml(row.contact, row.email)}</div>
       ${activeHint ? `<div class="notify-banner">${esc(activeHint)}</div>` : ''}
       <div class="notify-tabs" role="group" aria-label="Reply template">
         ${notifyModes.map(([m, lbl]) => `<button type="button" class="notify-tab" data-notify-mode="${m}" aria-pressed="${m === activeNotifyMode}">${esc(lbl)}</button>`).join('')}
@@ -1177,7 +1180,10 @@ function renderInspector() {
         <label class="field"><span>Customer name</span><input name="name" value="${esc(row.name)}" required maxlength="100"></label>
         <label class="field"><span>Booking source</span><select name="source">${sourceOptions}</select></label>
       </div>
-      <label class="field"><span>Phone, email, or chat handle</span><input name="contact" value="${esc(row.contact)}" required maxlength="160"></label>
+      <div class="field-row">
+        <label class="field"><span>Phone, email, or chat handle</span><input name="contact" value="${esc(row.contact)}" required maxlength="160"></label>
+        <label class="field"><span>Customer email <small>(optional)</small></span><input name="email" type="email" value="${esc(row.email || '')}" maxlength="160" placeholder="client@gmail.com"></label>
+      </div>
       ${rental ? `
         <div class="field-row">
           <label class="field"><span>Category</span><select name="category" id="insp-category"></select></label>

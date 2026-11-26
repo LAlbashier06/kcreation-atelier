@@ -306,4 +306,25 @@ class CalendarTest(unittest.TestCase):
         declined = studio.lookup_booking_status(f'KC-M{mid}', 'example.com')
         self.assertEqual(declined['status_code'], 'declined')
         self.assertEqual(declined['status_label'], 'Request Declined')
+
+    def test_optional_email_and_status_lookup(self):
+        day = lambda n: (self.day+timedelta(days=n)).isoformat()
+        with self.assertRaises(ValueError):
+            studio.save(dict(item='classic1', size='M', start=day(0), end=day(2), event='',
+                             name='Ana', contact='09171234567', email='not-an-email', message=''))
+        rid = studio.save(dict(item='classic1', size='M', start=day(0), end=day(2), event='',
+                          name='Ana', contact='09171234567', email='ana.garcia@gmail.com', message=''))
+        mid = studio.save_appointment(dict(slot=day(2)+'T10:00', name='Ana', contact='09171234567',
+                                      email='ana.garcia@gmail.com', message='', guests='1'))
+        data = studio.owner_records()
+        r_row = next(r for r in data['rentals'] if r['id'] == rid)
+        m_row = next(m for m in data['makeup'] if m['id'] == mid)
+        self.assertEqual(r_row['email'], 'ana.garcia@gmail.com')
+        self.assertEqual(m_row['email'], 'ana.garcia@gmail.com')
+        # Status lookup matches by email as well as phone
+        by_email = studio.lookup_booking_status(f'KC-R{rid}', 'ana.garcia@gmail.com')
+        self.assertEqual(by_email['ref'], f'KC-R{rid}')
+        studio.update_booking('rental', rid, dict(email='new.ana@gmail.com'))
+        by_new = studio.lookup_booking_status(f'KC-R{rid}', 'new.ana@gmail.com')
+        self.assertEqual(by_new['ref'], f'KC-R{rid}')
 if __name__=='__main__':unittest.main()

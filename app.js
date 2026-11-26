@@ -286,7 +286,7 @@ function updateReturnDueNote(){
   note.hidden=false;
 }
 function configureDepositQr(){
-  const card=$('#qr-card'),img=$('#gcash-qr-img'),caption=$('#qr-caption'),pending=$('#qr-pending');
+  const card=$('#qr-card'),img=$('#gcash-qr-img'),caption=$('#qr-caption'),pending=$('#qr-pending'),saveBtn=$('#save-qr-btn');
   if(!DEPOSIT_QR_SRC){
     card.hidden=true;pending.hidden=false;return;
   }
@@ -299,6 +299,31 @@ function configureDepositQr(){
   img.onerror=()=>{card.hidden=true;pending.hidden=false};
   if(img.getAttribute('src')!==DEPOSIT_QR_SRC)img.src=DEPOSIT_QR_SRC;
   if(img.complete){card.hidden=!img.naturalWidth;pending.hidden=!!img.naturalWidth}
+  if(saveBtn&&!saveBtn.dataset.bound){
+    saveBtn.dataset.bound='1';
+    saveBtn.onclick=async ()=>{
+      const label=saveBtn.querySelector('span');
+      const prev=label?label.textContent:'Save QR';
+      try{
+        const res=await fetch(DEPOSIT_QR_SRC);
+        if(!res.ok)throw new Error('qr fetch failed');
+        const blob=await res.blob();
+        const url=URL.createObjectURL(blob);
+        const a=document.createElement('a');
+        a.href=url;a.download='kcreation-gcash-deposit-qr.png';
+        document.body.append(a);a.click();a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),1500);
+      }catch{
+        const a=document.createElement('a');
+        a.href=DEPOSIT_QR_SRC;a.download='kcreation-gcash-deposit-qr.png';
+        document.body.append(a);a.click();a.remove();
+      }
+      if(label){
+        label.textContent='QR Saved';
+        setTimeout(()=>{label.textContent=prev},2000);
+      }
+    };
+  }
 }
 function setupSlideConfirm(form,onConfirm){
   const root=form.querySelector('[data-slide-confirm]');
@@ -414,7 +439,7 @@ function setupSlideConfirm(form,onConfirm){
   return {reset};
 }
 
-let makeupOccasion='',makeupService='';
+let makeupOccasion='';
 function fmtClockTime(hhmm){
   if(!hhmm||!hhmm.includes(':'))return '';
   const [h,m]=hhmm.split(':').map(Number);
@@ -425,7 +450,6 @@ function fmtClockTime(hhmm){
 function buildMakeupMetaLine(){
   const parts=[];
   if(makeupOccasion)parts.push(`Occasion: ${makeupOccasion}`);
-  if(makeupService)parts.push(`Service: ${makeupService}`);
   const readyBy=$('#makeup-ready-by')?.value;
   if(readyBy)parts.push(`Ready by: ${fmtClockTime(readyBy)}`);
   const lookRef=$('#makeup-look-ref')?.value;
@@ -436,7 +460,7 @@ function buildMakeupMetaLine(){
 function updateMakeupSummary(){
   const input=$('#makeup-guests'),caption=$('#guest-caption'),hint=$('#ready-by-hint'),line=$('#makeup-summary-line');
   const n=Math.max(1,Math.min(99,parseInt(input?.value,10)||1));
-  const sessionLabel=n===1?'Solo makeup session':n===2?'Duo session · 2 people':`Group session · ${n} people`;
+  const sessionLabel=n===1?'Solo hair & makeup package':n===2?'Duo hair & makeup package · 2 people':`Group hair & makeup package · ${n} people`;
   if(caption)caption.textContent=sessionLabel;
   if(hint){
     hint.textContent=n>=2
@@ -454,14 +478,6 @@ document.querySelectorAll('#makeup-occasion-chips .choice-chip').forEach(btn=>{
     const next=makeupOccasion===btn.dataset.occasion?'':btn.dataset.occasion;
     makeupOccasion=next;
     document.querySelectorAll('#makeup-occasion-chips .choice-chip').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.occasion===makeupOccasion)));
-    updateMakeupSummary();
-  };
-});
-document.querySelectorAll('#makeup-service-chips .choice-chip').forEach(btn=>{
-  btn.onclick=()=>{
-    const next=makeupService===btn.dataset.service?'':btn.dataset.service;
-    makeupService=next;
-    document.querySelectorAll('#makeup-service-chips .choice-chip').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.service===makeupService)));
     updateMakeupSummary();
   };
 });
@@ -503,8 +519,8 @@ function openBooking(item){
 $('#booking').oninput=e=>{if(e.target?.closest('#acc-picker-grid'))return;const f=$('#booking');f.end.min=f.start.value||today();f.event.min=f.start.value||today();f.event.max=f.end.value;showReservedDates();renderAccessoryPicker();updateReturnDueNote();$('#bookStatus').textContent=''};
 function openMakeupBooking(){
   const f=$('#makeup-form');f.reset();f.elements.slot.min=today()+'T00:00';
-  makeupOccasion='';makeupService='';
-  document.querySelectorAll('#makeup-occasion-chips .choice-chip, #makeup-service-chips .choice-chip').forEach(b=>b.setAttribute('aria-pressed','false'));
+  makeupOccasion='';
+  document.querySelectorAll('#makeup-occasion-chips .choice-chip').forEach(b=>b.setAttribute('aria-pressed','false'));
   const badge=$('#makeupBadge');if(badge)badge.textContent='Makeup request';
   const sumPill=$('#makeup-summary-status');if(sumPill){sumPill.textContent='Pending Kian’s confirmation';sumPill.dataset.state='draft'}
   updateMakeupSummary();

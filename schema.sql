@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS requests (
   event TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
   contact TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
   message TEXT NOT NULL DEFAULT '',
   confirmed INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'Website',
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   guests INTEGER NOT NULL DEFAULT 1,
   name TEXT NOT NULL,
   contact TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
   message TEXT NOT NULL DEFAULT '',
   confirmed INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'Website'

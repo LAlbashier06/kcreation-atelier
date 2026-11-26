@@ -2,6 +2,7 @@
 .git
 .agents
 .wrangler
+apps-script
 node_modules
 src
 *.py

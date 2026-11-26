@@ -136,6 +136,24 @@ function parseFields(payload, limits) {
   return out;
 }
 
+function parseOptionalEmail(raw) {
+  if (raw == null || raw === '') return '';
+  if (typeof raw !== 'string') throw new Error('Enter a valid email address, or leave it blank.');
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+  if (cleaned.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+    throw new Error('Enter a valid email address, or leave it blank.');
+  }
+  return cleaned;
+}
+
+function extractCustomerEmail(row) {
+  const direct = String(row?.email ?? '').trim();
+  if (direct && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(direct)) return direct;
+  const fromContact = String(row?.contact ?? '').match(/[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+/);
+  return fromContact ? fromContact[0] : '';
+}
+
 function sourceFor(payload, owner) {
   if (!owner) return 'Website';
   const source = payload.source;
@@ -277,8 +295,10 @@ async function saveRental(db, catalog, payload, owner = false) {
   const dates = parseRentalDates(payload, owner);
   const meta = parseRentalMeta(payload, { catalog, owner, itemId: base.item });
   const accessoriesList = parseAccessories(catalog, payload.accessories, base.item);
+  const email = parseOptionalEmail(payload.email ?? '');
   const row = {
     ...base,
+    email,
     ...dates,
     ...meta,
     accessories: JSON.stringify(accessoriesList),
@@ -289,12 +309,12 @@ async function saveRental(db, catalog, payload, owner = false) {
   await checkRentalConflict(db, catalog, row);
   const res = await db
     .prepare(
-      'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over,accessories) ' +
-      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+      'INSERT INTO requests (item,size,start,end,event,name,contact,email,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over,accessories) ' +
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
     )
     .bind(
       row.item, row.size, row.start, row.end, row.event,
-      row.name, row.contact, row.message, row.source, row.confirmed,
+      row.name, row.contact, row.email, row.message, row.source, row.confirmed,
       row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories
     )
     .run();
@@ -317,6 +337,7 @@ async function saveAppointment(db, payload, owner = false) {
   }
   const row = {
     ...base,
+    email: parseOptionalEmail(payload.email ?? ''),
     until,
     guests: Number(rawGuests),
     source: sourceFor(payload, owner),
@@ -324,8 +345,8 @@ async function saveAppointment(db, payload, owner = false) {
   };
   await checkMakeupConflict(db, row);
   const res = await db
-    .prepare('INSERT INTO appointments (slot,until,guests,name,contact,message,source,confirmed) VALUES (?,?,?,?,?,?,?,?)')
-    .bind(row.slot, row.until, row.guests, row.name, row.contact, row.message, row.source, row.confirmed)
+    .prepare('INSERT INTO appointments (slot,until,guests,name,contact,email,message,source,confirmed) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(row.slot, row.until, row.guests, row.name, row.contact, row.email, row.message, row.source, row.confirmed)
     .run();
   return { id: Number(res.meta.last_row_id), row };
 }
@@ -350,7 +371,7 @@ async function confirmRental(db, catalog, id, payload) {
   const accList = 'accessories' in payload
     ? parseAccessories(catalog, payload.accessories, existing.item)
     : storedAccessories(catalog, existing.accessories, existing.item);
-  const row = { ...existing, ...dates, ...meta, message, accessories: JSON.stringify(accList) };
+  const row = { ...existing, ...dates, ...meta, message, accessories: JSON.stringify(accList), accessoriesList: accList, confirmed: 1 };
   await checkRentalConflict(db, catalog, row, id);
   await db
     .prepare(
@@ -358,6 +379,7 @@ async function confirmRental(db, catalog, id, payload) {
     )
     .bind(row.start, row.end, row.event, row.message, row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories, id)
     .run();
+  return row;
 }
 
 async function confirmAppointment(db, id, payload) {
@@ -368,12 +390,13 @@ async function confirmAppointment(db, id, payload) {
     if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new Error('Check the message field.');
     message = payload.message.trim();
   }
-  const row = { ...existing, ...times, message };
+  const row = { ...existing, ...times, message, confirmed: 1 };
   await checkMakeupConflict(db, row, id);
   await db
     .prepare('UPDATE appointments SET confirmed=1,slot=?,until=?,message=? WHERE id=?')
     .bind(row.slot, row.until, row.message, id)
     .run();
+  return row;
 }
 
 async function updateBooking(db, catalog, kind, id, payload) {
@@ -384,6 +407,8 @@ async function updateBooking(db, catalog, kind, id, payload) {
 
   if ('name' in payload) row.name = parseFields(payload, { name: 100 }).name;
   if ('contact' in payload) row.contact = parseFields(payload, { contact: 160 }).contact;
+  if ('email' in payload) row.email = parseOptionalEmail(payload.email);
+  else row.email = row.email || '';
   if ('message' in payload) {
     if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new Error('Check the message field.');
     row.message = payload.message.trim();
@@ -416,10 +441,10 @@ async function updateBooking(db, catalog, kind, id, payload) {
     if (row.confirmed === 1) await checkRentalConflict(db, catalog, row, id);
     await db
       .prepare(
-        'UPDATE requests SET item=?,size=?,start=?,end=?,event=?,name=?,contact=?,message=?,source=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? WHERE id=?'
+        'UPDATE requests SET item=?,size=?,start=?,end=?,event=?,name=?,contact=?,email=?,message=?,source=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? WHERE id=?'
       )
       .bind(
-        row.item, row.size, row.start, row.end, row.event, row.name, row.contact, row.message, row.source,
+        row.item, row.size, row.start, row.end, row.event, row.name, row.contact, row.email, row.message, row.source,
         row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories, id
       )
       .run();
@@ -437,8 +462,8 @@ async function updateBooking(db, catalog, kind, id, payload) {
     }
     if (row.confirmed === 1) await checkMakeupConflict(db, row, id);
     await db
-      .prepare('UPDATE appointments SET slot=?,until=?,guests=?,name=?,contact=?,message=?,source=? WHERE id=?')
-      .bind(row.slot, row.until, row.guests, row.name, row.contact, row.message, row.source, id)
+      .prepare('UPDATE appointments SET slot=?,until=?,guests=?,name=?,contact=?,email=?,message=?,source=? WHERE id=?')
+      .bind(row.slot, row.until, row.guests, row.name, row.contact, row.email, row.message, row.source, id)
       .run();
   }
 }
@@ -452,7 +477,7 @@ async function closeBooking(db, kind, id, action) {
   }
   const status = action === 'return' ? 2 : (row.confirmed ? -1 : -2);
   await db.prepare(`UPDATE ${table} SET confirmed=? WHERE id=?`).bind(status, id).run();
-  return status;
+  return { status, row: { ...row, confirmed: status } };
 }
 
 async function deleteBooking(db, kind, id) {
@@ -536,6 +561,7 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
         ${accNames.length ? `<p style="margin:0 0 8px;"><strong>Requested accessories:</strong> ${escapeHtml(accNames.join(', '))} <span style="color:#6c6659;">(included with outfit, confirm compatibility in Studio Desk)</span></p>` : ''}
         <p style="margin:0 0 8px;"><strong>Client:</strong> ${escapeHtml(row.name)}</p>
         <p style="margin:0 0 8px;"><strong>Contact:</strong> ${escapeHtml(row.contact)}</p>
+        ${row.email ? `<p style="margin:0 0 8px;"><strong>Email:</strong> ${escapeHtml(row.email)}</p>` : ''}
         <p style="margin:0 0 8px;"><strong>Schedule:</strong> ${escapeHtml(scheduleLine)}</p>
         ${row.message ? `<p style="margin:0 0 12px;"><strong>Notes:</strong> ${escapeHtml(row.message).replace(/\n/g, '<br>')}</p>` : ''}
         ${isRental ? `<p style="margin:12px 0;padding:10px 12px;background:#fef5e4;border:1px solid #edd29a;border-radius:6px;font-size:13px;"><strong>Payment reminder:</strong> Down payment (₱500) and refundable security deposit (₱1,000) are unverified until you confirm receipt.</p>` : ''}
@@ -548,6 +574,140 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
     console.log(JSON.stringify({ event: out.ok ? 'email_sent' : 'email_failed', status: out.status, kind, id, detail: out.detail }));
   } catch (err) {
     console.error(JSON.stringify({ event: 'email_error', kind, id, error: err instanceof Error ? err.message : String(err) }));
+  }
+}
+
+async function sendAppsScriptEmail(env, { to, subject, html, text }) {
+  if (!env.APPS_SCRIPT_URL) return { ok: false, status: 0, skipped: true, detail: 'APPS_SCRIPT_URL not set.' };
+  if (!to) return { ok: false, status: 0, skipped: true, detail: 'No customer email provided.' };
+  const res = await fetch(env.APPS_SCRIPT_URL, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      secret: env.APPS_SCRIPT_SECRET || '',
+      to,
+      subject,
+      html,
+      text,
+      senderName: 'KCreation Studio',
+    }),
+  });
+  const detail = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(detail); } catch {}
+  const ok = res.ok && (!parsed || parsed.ok !== false);
+  return { ok, status: res.status, detail: detail.slice(0, 260) };
+}
+
+function buildCustomerEmail(catalog, origin, kind, id, row, eventType) {
+  const ref = bookingRef(kind, id);
+  const isRental = kind === 'rental';
+  const pieceLabel = isRental
+    ? `${catalog.get(row.item)?.[1] ?? row.item} (${row.size})`
+    : `Makeup for ${row.guests} ${row.guests === 1 ? 'person' : 'people'}`;
+  const accIds = isRental ? storedAccessories(catalog, row.accessoriesList || row.accessories, row.item) : [];
+  const accNames = accIds.map(a => catalog.get(a)?.[1] ?? a);
+  const statusUrl = `${origin}/?check=${encodeURIComponent(ref)}`;
+  const crestUrl = `${origin}/assets/kc-email-crest.png`;
+  const firstName = String(row.name || 'Client').trim().split(/\s+/)[0] || 'Client';
+
+  const copy = {
+    received: {
+      pill: `REQUEST RECEIVED · ${ref}`,
+      subject: `KCreation Request Received (${ref}): ${pieceLabel}`,
+      intro: `Thank you for reaching out to KCreation. Your ${isRental ? 'rental' : 'makeup appointment'} request has been received, and Kian will review availability and confirm with you shortly.`,
+    },
+    confirmed: {
+      pill: `BOOKING CONFIRMED · ${ref}`,
+      subject: `KCreation Booking Confirmed (${ref}): ${pieceLabel}`,
+      intro: `Your ${isRental ? 'rental booking' : 'makeup appointment'} has been confirmed by Kian. Below are your studio booking details:`,
+    },
+    declined: {
+      pill: `REQUEST DECLINED · ${ref}`,
+      subject: `KCreation Booking Update (${ref}): ${pieceLabel}`,
+      intro: `Thank you for your interest in KCreation. Unfortunately, your ${isRental ? 'rental' : 'makeup'} request (${ref}) could not be accommodated for the requested schedule. Message us anytime to pick another piece or date.`,
+    },
+    cancelled: {
+      pill: `BOOKING CANCELLED · ${ref}`,
+      subject: `KCreation Booking Update (${ref}): ${pieceLabel}`,
+      intro: `Your ${isRental ? 'rental booking' : 'makeup appointment'} (${ref}) has been marked cancelled in our studio calendar. Message KCreation if you need any changes.`,
+    },
+  }[eventType];
+
+  const scheduleLine = isRental
+    ? `Pickup: ${row.start} | Return: ${row.end}${row.event ? ` | Event: ${row.event}` : ''}`
+    : `Requested time (PHT): ${String(row.slot || '').replace('T', ' at ')}${row.until ? ` until ${String(row.until).slice(11)}` : ''}`;
+
+  const rentalPaymentLine = isRental && (eventType === 'received' || eventType === 'confirmed')
+    ? `<p style="margin:12px 0 0;padding:10px 12px;background:#fef5e4;border:1px solid #edd29a;border-radius:6px;font-size:13px;color:#3d2f14;"><strong>Rental reminder:</strong> A ₱500 down payment reserves your booking, plus a separate ₱1,000 refundable security deposit returned once items are brought back within 3 calendar days after your event.</p>`
+    : '';
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#181916;line-height:1.55;">
+      <div style="background:#181916;color:#f6f2e9;padding:22px 24px;border-radius:10px 10px 0 0;border-bottom:3px solid #d8b879;text-align:center;">
+        <div style="margin-bottom:8px;">
+          <img src="${escapeHtml(crestUrl)}" width="40" height="40" alt="KC" style="display:inline-block;vertical-align:middle;border-radius:50%;">
+        </div>
+        <div style="color:#d8b879;font-size:18px;font-weight:bold;letter-spacing:0.12em;">KC · KCREATION</div>
+        <div style="font-size:12px;color:#cfc7b4;margin-top:2px;">Fashion &amp; Rentals · Makeup by Kian Carlos Mata</div>
+        <div style="display:inline-block;margin-top:12px;padding:4px 12px;border:1px solid #d8b879;border-radius:999px;font-size:11px;font-weight:bold;letter-spacing:0.08em;color:#f4e7ce;background:#24251f;">${escapeHtml(copy.pill)}</div>
+      </div>
+      <div style="border:1px solid #e4dfd3;border-top:0;padding:22px 24px;border-radius:0 0 10px 10px;background:#ffffff;">
+        <p style="margin:0 0 10px;">Hi ${escapeHtml(firstName)},</p>
+        <p style="margin:0 0 16px;color:#33322c;">${escapeHtml(copy.intro)}</p>
+        <div style="background:#faf8f4;border:1px solid #e4dfd3;border-radius:8px;padding:14px 16px;font-size:14px;">
+          <p style="margin:0 0 6px;"><strong>${isRental ? 'Piece' : 'Service'}:</strong> ${escapeHtml(pieceLabel)}</p>
+          ${accNames.length ? `<p style="margin:0 0 6px;"><strong>Accessories:</strong> ${escapeHtml(accNames.join(', '))}</p>` : ''}
+          <p style="margin:0 0 6px;"><strong>Schedule:</strong> ${escapeHtml(scheduleLine)}</p>
+          <p style="margin:0;"><strong>Reference:</strong> ${escapeHtml(ref)}</p>
+        </div>
+        ${rentalPaymentLine}
+        <div style="text-align:center;margin-top:20px;">
+          <a href="${escapeHtml(statusUrl)}" style="display:inline-block;padding:11px 22px;background:#181916;color:#d8b879;text-decoration:none;border-radius:999px;font-weight:bold;font-size:14px;border:1px solid #d8b879;">Check Live Booking Status</a>
+        </div>
+        <p style="margin:18px 0 0;font-size:12px;color:#6c6659;text-align:center;">Questions? Reply directly to this email or message KCreation on Messenger.</p>
+      </div>
+    </div>`;
+
+  const text = [
+    `Hi ${firstName},`,
+    '',
+    copy.intro,
+    '',
+    `${isRental ? 'Piece' : 'Service'}: ${pieceLabel}`,
+    accNames.length ? `Accessories: ${accNames.join(', ')}` : '',
+    `Schedule: ${scheduleLine}`,
+    `Reference: ${ref}`,
+    '',
+    `Check live status: ${statusUrl}`,
+  ].filter(Boolean).join('\n');
+
+  return { subject: copy.subject, html, text };
+}
+
+async function sendCustomerEmail(env, catalog, origin, kind, id, row, eventType) {
+  const to = extractCustomerEmail(row);
+  if (!to || !env.APPS_SCRIPT_URL) return;
+  try {
+    const emailData = buildCustomerEmail(catalog, origin, kind, id, row, eventType);
+    const out = await sendAppsScriptEmail(env, { to, ...emailData });
+    console.log(JSON.stringify({
+      event: out.ok ? 'customer_email_sent' : 'customer_email_failed',
+      eventType,
+      status: out.status,
+      kind,
+      id,
+      detail: out.detail,
+    }));
+  } catch (err) {
+    console.error(JSON.stringify({
+      event: 'customer_email_error',
+      eventType,
+      kind,
+      id,
+      error: err instanceof Error ? err.message : String(err),
+    }));
   }
 }
 
@@ -575,7 +735,7 @@ async function lookupBookingStatus(db, catalog, refRaw, verifyRaw) {
   const row = kind === 'makeup'
     ? await db.prepare(`SELECT *, ${MAKEUP_END} AS estimated_end FROM appointments WHERE id=?`).bind(id).first()
     : await db.prepare('SELECT * FROM requests WHERE id=?').bind(id).first();
-  if (!row || !verifyContactMatch(row.contact, verifyRaw)) {
+  if (!row || !(verifyContactMatch(row.contact, verifyRaw) || verifyContactMatch(row.email, verifyRaw))) {
     throw new Error('No matching booking found. Double-check your reference code and the last 4 digits/characters of your contact.');
   }
   const codeMap = { 0: 'pending', 1: 'confirmed', 2: 'returned', '-1': 'cancelled', '-2': 'declined' };
@@ -742,10 +902,12 @@ export default {
           const id = payload.id;
           if (!Number.isInteger(id) || id <= 0) throw new Error('Invalid booking reference.');
           if (action === 'confirm') {
-            if (kind === 'rental') await confirmRental(env.DB, catalog, id, payload);
-            else await confirmAppointment(env.DB, id, payload);
+            const confirmedRow = kind === 'rental'
+              ? await confirmRental(env.DB, catalog, id, payload)
+              : await confirmAppointment(env.DB, id, payload);
             const label = kind === 'rental' ? `Booking Confirmed (#${id}).` : `Booking #${id} confirmed.`;
             console.log(JSON.stringify({ event: 'owner_confirm', kind, id }));
+            ctx.waitUntil(sendCustomerEmail(env, catalog, url.origin, kind, id, confirmedRow, 'confirmed'));
             return json(200, { id, message: label });
           }
           if (action === 'edit') {
@@ -758,8 +920,11 @@ export default {
             console.log(JSON.stringify({ event: 'owner_delete', kind, id }));
             return json(200, { id, message: `Booking #${id} deleted.` });
           }
-          const st = await closeBooking(env.DB, kind, id, action);
+          const { status: st, row: closedRow } = await closeBooking(env.DB, kind, id, action);
           console.log(JSON.stringify({ event: 'owner_close', kind, id, status: st }));
+          if (st === -2 || st === -1) {
+            ctx.waitUntil(sendCustomerEmail(env, catalog, url.origin, kind, id, closedRow, st === -2 ? 'declined' : 'cancelled'));
+          }
           return json(200, { message: { 2: 'Rental marked returned.', '-1': 'Booking cancelled.', '-2': 'Request declined.' }[st] });
         }
 
@@ -768,7 +933,10 @@ export default {
           const { id, row } = await saveRental(env.DB, catalog, payload, false);
           const ref = bookingRef('rental', id);
           console.log(JSON.stringify({ event: 'customer_rental_request', id, ref, item: row.item }));
-          ctx.waitUntil(sendNotificationEmail(env, catalog, url.origin, 'rental', id, row));
+          ctx.waitUntil(Promise.all([
+            sendNotificationEmail(env, catalog, url.origin, 'rental', id, row),
+            sendCustomerEmail(env, catalog, url.origin, 'rental', id, row, 'received'),
+          ]));
           return json(201, {
             id,
             ref,
@@ -779,7 +947,10 @@ export default {
         const { id, row } = await saveAppointment(env.DB, payload, false);
         const ref = bookingRef('makeup', id);
         console.log(JSON.stringify({ event: 'customer_makeup_request', id, ref, guests: row.guests }));
-        ctx.waitUntil(sendNotificationEmail(env, catalog, url.origin, 'makeup', id, row));
+        ctx.waitUntil(Promise.all([
+          sendNotificationEmail(env, catalog, url.origin, 'makeup', id, row),
+          sendCustomerEmail(env, catalog, url.origin, 'makeup', id, row, 'received'),
+        ]));
         return json(201, { id, ref, message: `Request ${ref} received. Kian will confirm your appointment shortly.` });
       } catch (err) {
         const code = err?.status || 400;

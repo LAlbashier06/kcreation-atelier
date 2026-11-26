@@ -80,9 +80,11 @@ def connect():
                 'deposit_status': "TEXT NOT NULL DEFAULT 'unverified'",
                 'handed_over': 'INTEGER NOT NULL DEFAULT 1',
                 'accessories': "TEXT NOT NULL DEFAULT '[]'",
+                'email': "TEXT NOT NULL DEFAULT ''",
             }),
             ('appointments', {'source': "TEXT NOT NULL DEFAULT 'Website'", 'until': 'TEXT',
-                              'guests': 'INTEGER NOT NULL DEFAULT 1'}),
+                              'guests': 'INTEGER NOT NULL DEFAULT 1',
+                              'email': "TEXT NOT NULL DEFAULT ''"}),
         ):
             columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
             for name, definition in additions.items():
@@ -101,6 +103,19 @@ def fields(payload, limits):
             raise ValueError('Check the '+key+' field.')
         row[key] = value.strip()
     return row
+
+
+def optional_email(raw):
+    if raw is None or raw == '':
+        return ''
+    if not isinstance(raw, str):
+        raise ValueError('Enter a valid email address, or leave it blank.')
+    cleaned = raw.strip()
+    if not cleaned:
+        return ''
+    if len(cleaned) > 160 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', cleaned):
+        raise ValueError('Enter a valid email address, or leave it blank.')
+    return cleaned
 
 
 def source_for(payload, owner):
@@ -254,14 +269,15 @@ def save(payload, *, owner=False):
     if row['item'] not in CATALOG or row['size'] != CATALOG[row['item']][3]:
         raise ValueError('Choose a listed garment and size.')
     acc_list = parse_accessories(payload.get('accessories'), exclude_item=row['item'])
+    row['email'] = optional_email(payload.get('email', ''))
     row.update(rental_dates(payload, allow_past=owner), source=source_for(payload,owner), confirmed=int(owner), accessories=json.dumps(acc_list))
     row.update(rental_meta(payload, owner=owner, item_id=row['item']))
     with closing(connect()) as db, db:
         db.execute('BEGIN IMMEDIATE')
         check_rental(db,row)
         return db.execute(
-            'INSERT INTO requests (item,size,start,end,event,name,contact,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over,accessories) '
-            'VALUES (:item,:size,:start,:end,:event,:name,:contact,:message,:source,:confirmed,:booked_on,:rental_price,:down_payment_status,:deposit_status,:handed_over,:accessories)',row
+            'INSERT INTO requests (item,size,start,end,event,name,contact,email,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over,accessories) '
+            'VALUES (:item,:size,:start,:end,:event,:name,:contact,:email,:message,:source,:confirmed,:booked_on,:rental_price,:down_payment_status,:deposit_status,:handed_over,:accessories)',row
         ).lastrowid
 
 
@@ -272,6 +288,7 @@ def save_appointment(payload, *, owner=False):
     guests = payload.get('guests', '1')
     if not isinstance(guests, str) or not guests.isascii() or re.fullmatch(r'[1-9][0-9]?', guests) is None:
         raise ValueError('Enter a group size between 1 and 99.')
+    row['email'] = optional_email(payload.get('email', ''))
     row.update(until=None, guests=int(guests), source=source_for(payload,owner), confirmed=int(owner))
     if owner:
         row.update(makeup_times(payload))
@@ -279,7 +296,7 @@ def save_appointment(payload, *, owner=False):
         db.execute('BEGIN IMMEDIATE')
         check_makeup(db,row)
         return db.execute(
-            'INSERT INTO appointments (slot,until,guests,name,contact,message,source,confirmed) VALUES (:slot,:until,:guests,:name,:contact,:message,:source,:confirmed)',row
+            'INSERT INTO appointments (slot,until,guests,name,contact,email,message,source,confirmed) VALUES (:slot,:until,:guests,:name,:contact,:email,:message,:source,:confirmed)',row
         ).lastrowid
 
 
@@ -342,6 +359,10 @@ def update_booking(kind, number, payload):
             row['name'] = fields(payload, dict(name=100))['name']
         if 'contact' in payload:
             row['contact'] = fields(payload, dict(contact=160))['contact']
+        if 'email' in payload:
+            row['email'] = optional_email(payload.get('email', ''))
+        else:
+            row['email'] = row.get('email') or ''
         if 'message' in payload:
             msg = payload.get('message', '')
             if not isinstance(msg, str) or len(msg) > 1000:
@@ -377,7 +398,7 @@ def update_booking(kind, number, payload):
                 check_rental(db, row, number)
             db.execute(
                 'UPDATE requests SET item=:item,size=:size,start=:start,end=:end,event=:event,'
-                'name=:name,contact=:contact,message=:message,source=:source,'
+                'name=:name,contact=:contact,email=:email,message=:message,source=:source,'
                 'booked_on=:booked_on,rental_price=:rental_price,down_payment_status=:down_payment_status,'
                 'deposit_status=:deposit_status,handed_over=:handed_over,accessories=:accessories WHERE id=:id', row
             )
@@ -397,7 +418,7 @@ def update_booking(kind, number, payload):
                 check_makeup(db, row, number)
             db.execute(
                 'UPDATE appointments SET slot=:slot,until=:until,guests=:guests,'
-                'name=:name,contact=:contact,message=:message,source=:source WHERE id=:id', row
+                'name=:name,contact=:contact,email=:email,message=:message,source=:source WHERE id=:id', row
             )
 
 
@@ -477,7 +498,7 @@ def lookup_booking_status(ref_raw, verify_raw):
             row = db.execute(f'SELECT *, {MAKEUP_END} AS estimated_end FROM appointments WHERE id=?', (number,)).fetchone()
         else:
             row = db.execute('SELECT * FROM requests WHERE id=?', (number,)).fetchone()
-    if not row or not verify_contact_match(row['contact'], verify_raw):
+    if not row or not (verify_contact_match(row['contact'], verify_raw) or verify_contact_match(row['email'] if 'email' in row.keys() else '', verify_raw)):
         raise ValueError('No matching booking found. Double-check your reference code and the last 4 digits/characters of your contact.')
     row = dict(row)
     code_map = {0: 'pending', 1: 'confirmed', 2: 'returned', -1: 'cancelled', -2: 'declined'}

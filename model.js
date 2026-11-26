@@ -10,6 +10,7 @@ let renderer, angle = 0, pitch = 0, target = 0, tilt = 0, version = 0;
 let rafId = 0, floatY = 0;
 let spotX = 0, spotY = -0.15, spotTargetX = 0, spotTargetY = -0.15, spotActive = 0;
 let macroMode = false, freeHover = false;
+let userZoom = 1, targetZoom = 1, zoomArmed = false, pinch = null, pointerStart = null;
 
 const isAccessoryItem = item => item?.[2] === 'Accessories';
 
@@ -48,6 +49,9 @@ const options = document.querySelector('#detail-options');
 const loupe = document.querySelector('#fabric-loupe');
 const magnify = document.querySelector('#magnify');
 const reverseBtn = document.querySelector('#reverse');
+const zoomPill = document.querySelector('#stage-zoom-pill');
+const zoomLabel = document.querySelector('#stage-zoom-label');
+const zoomResetBtn = document.querySelector('#stage-zoom-reset');
 let marks = [], pinned = null, inspected = null;
 
 function showLoupeAt(u, v, label, { followPx = null } = {}) {
@@ -155,7 +159,7 @@ function positionPins(aspect, depthAt) {
   const w = stage.clientWidth, h = stage.clientHeight;
   pins.hidden = Math.cos(angle) < 0.72 || !frontPhoto?.naturalWidth || macroMode;
   if (pins.hidden) return;
-  const zoom = Math.min(0.88, 0.88 * w / h / aspect);
+  const zoom = Math.min(0.88, 0.88 * w / h / aspect) * userZoom;
   for (const mark of marks) {
     const [, u, v] = mark.data;
     const x = (u * 2 - 1) * aspect, y = 1 - 2 * v, z = depthAt(u, v);
@@ -410,7 +414,7 @@ function createRenderer(canvas, gl) {
       }
       gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      const zoom = Math.min(0.88, 0.88 * w / h / aspect);
+      const zoom = Math.min(0.88, 0.88 * w / h / aspect) * userZoom;
       gl.uniform2f(uScale, zoom * h / w, zoom);
       gl.uniform1f(uDetailShift, 0);
       gl.uniform2f(uRotation, angleVal, pitchVal);
@@ -477,6 +481,10 @@ function drawStage(now = performance.now()) {
   } else if (frontPhoto?.naturalWidth) {
     positionPins(frontPhoto.naturalWidth / frontPhoto.naturalHeight, () => 0);
   }
+  if (canvas.hidden) {
+    const flip = !renderer && activeItem && Math.cos(base) < 0 ? -1 : 1;
+    fallback.style.transform = userZoom > 1.005 || flip < 0 ? `scale(${flip * userZoom}, ${userZoom})` : '';
+  }
   updateBackdropSpotlight(spotX, spotY, 0.35 + spotActive * 0.65);
 }
 
@@ -520,10 +528,11 @@ function tick(now) {
 
   spotX += (spotTargetX - spotX) * 0.14;
   spotY += (spotTargetY - spotY) * 0.14;
+  userZoom += (targetZoom - userZoom) * (reduce ? 1 : 0.18);
   drawStage(now);
 
   const moving = !reduce && renderer && !canvas.hidden;
-  const settling = Math.abs(target - angle) + Math.abs(tilt - pitch) + Math.abs(spotTargetX - spotX) > 0.002;
+  const settling = Math.abs(target - angle) + Math.abs(tilt - pitch) + Math.abs(spotTargetX - spotX) + Math.abs(targetZoom - userZoom) > 0.002;
   if (moving || settling) {
     rafId = requestAnimationFrame(tick);
   }
@@ -556,7 +565,7 @@ function stagePointerToImageUV(clientX, clientY) {
   const r = stage.getBoundingClientRect();
   const px = clientX - r.left, py = clientY - r.top;
   const aspect = renderer ? renderer.getAspect() : (frontPhoto.naturalWidth / frontPhoto.naturalHeight);
-  const zoom = Math.min(0.88, 0.88 * r.width / r.height / aspect);
+  const zoom = Math.min(0.88, 0.88 * r.width / r.height / aspect) * userZoom;
   const halfH = zoom * r.height / 2;
   const halfW = halfH * aspect;
   const u = (px - (r.width / 2 - halfW)) / (2 * halfW);
@@ -564,8 +573,35 @@ function stagePointerToImageUV(clientX, clientY) {
   return { u, v, px, py, inside: u >= 0.04 && u <= 0.96 && v >= 0.02 && v <= 0.98 };
 }
 
+function syncZoomUi() {
+  if (!zoomPill || !zoomLabel) return;
+  const zoomed = targetZoom > 1.02;
+  zoomPill.hidden = !zoomArmed && !zoomed;
+  stage.classList.toggle('zoom-armed', zoomArmed);
+  zoomLabel.textContent = zoomArmed
+    ? `Zoom ${targetZoom.toFixed(1)}x · Scroll`
+    : `Zoom ${targetZoom.toFixed(1)}x`;
+}
+
+function setZoom(next, arm = zoomArmed) {
+  targetZoom = Math.max(1, Math.min(2.6, next <= 1.02 ? 1 : next));
+  if (still.matches) userZoom = targetZoom;
+  zoomArmed = arm;
+  syncZoomUi();
+  ensureLoop();
+}
+
+if (zoomResetBtn) {
+  zoomResetBtn.onclick = e => {
+    e.stopPropagation();
+    setZoom(1, false);
+  };
+}
+
 stage.onpointerdown = e => {
-  if (e.button !== 0 || e.target.closest('button')) return;
+  if (e.button !== 0 || e.target.closest('button, .fabric-pin, #stage-zoom-pill')) return;
+  if (pinch) return;
+  pointerStart = { id: e.pointerId, x: e.clientX, y: e.clientY, type: e.pointerType, moved: false };
   drag = { id: e.pointerId, x: e.clientX, base };
   stage.setPointerCapture(e.pointerId);
   ensureLoop();
@@ -579,12 +615,17 @@ stage.onpointerenter = e => {
 };
 
 stage.onpointermove = e => {
-  if (e.target.closest('.fabric-pin')) return;
+  if (pinch) return;
+  if (e.target.closest('.fabric-pin, #stage-zoom-pill')) return;
   const r = stage.getBoundingClientRect();
   const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
   const ny = (0.5 - (e.clientY - r.top) / r.height) * 2;
   spotTargetX = Math.max(-1, Math.min(1, nx));
   spotTargetY = Math.max(-1, Math.min(1, ny));
+
+  if (pointerStart?.id === e.pointerId && Math.hypot(e.clientX - pointerStart.x, e.clientY - pointerStart.y) > 6) {
+    pointerStart.moved = true;
+  }
 
   if (drag?.id === e.pointerId) {
     turn(drag.base + (e.clientX - drag.x) * Math.PI * 2 / stage.clientWidth);
@@ -613,7 +654,12 @@ stage.onpointermove = e => {
   }
 };
 
-function releaseDrag() {
+function releaseDrag(e) {
+  if (e && pointerStart?.id === e.pointerId && !pointerStart.moved && pointerStart.type === 'mouse' && !e.target?.closest?.('button, .fabric-pin, #stage-zoom-pill')) {
+    zoomArmed = !zoomArmed;
+    syncZoomUi();
+  }
+  if (!e || pointerStart?.id === e.pointerId) pointerStart = null;
   drag = null;
 }
 stage.onpointerup = releaseDrag;
@@ -624,6 +670,44 @@ stage.onpointerleave = () => {
   if (!pinned) loupe.hidden = true;
   if (!drag) rotate(base, 0);
 };
+
+stage.addEventListener('wheel', e => {
+  if (!zoomArmed) return;
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  setZoom(targetZoom * factor, true);
+}, { passive: false });
+
+document.addEventListener('pointerdown', e => {
+  if (zoomArmed && !stage.contains(e.target)) {
+    zoomArmed = false;
+    syncZoomUi();
+  }
+});
+
+const touchDist = touches => Math.hypot(
+  touches[0].clientX - touches[1].clientX,
+  touches[0].clientY - touches[1].clientY
+);
+stage.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) {
+    e.preventDefault();
+    drag = null;
+    pointerStart = null;
+    pinch = { startDist: Math.max(10, touchDist(e.touches)), startZoom: targetZoom };
+  }
+}, { passive: false });
+stage.addEventListener('touchmove', e => {
+  if (e.touches.length === 2 && pinch) {
+    e.preventDefault();
+    setZoom(pinch.startZoom * (touchDist(e.touches) / pinch.startDist), false);
+  }
+}, { passive: false });
+const endPinch = e => {
+  if (e.touches.length < 2) pinch = null;
+};
+stage.addEventListener('touchend', endPinch);
+stage.addEventListener('touchcancel', endPinch);
 
 reverseBtn.onclick = () => turn((Math.round(base / Math.PI) + 1) * Math.PI);
 document.querySelector('#left').onclick = () => turn(base - Math.PI / 4);
@@ -662,6 +746,7 @@ export function showModel(item) {
   stage.setAttribute('aria-label', 'Interactive 3D showcase. Drag horizontally or use arrow keys to rotate 360 degrees.');
 
   base = 0; angle = 0; pitch = 0; target = 0; tilt = 0; floatY = 0;
+  userZoom = 1; targetZoom = 1; zoomArmed = false; syncZoomUi();
   turn(0);
 
   document.querySelector('#view-note').textContent = accessory
@@ -698,19 +783,71 @@ export function showModel(item) {
   }
 }
 
-// Restore original live WebGL 3D model hover on wardrobe cards while keeping pointed studio highlight lights
-let cardCanvas, cardRenderer, hovered, hoverVersion = 0;
+// Restore original live WebGL 3D model hover on desktop + tap/long-press on mobile wardrobe cards
+let cardCanvas, cardRenderer, hovered, hoverVersion = 0, cardRaf = 0;
+
+function ensureCardRenderer() {
+  if (cardRenderer) return true;
+  cardCanvas = document.createElement('canvas');
+  cardCanvas.setAttribute('aria-hidden', 'true');
+  const context = cardCanvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
+  if (!context) return false;
+  cardRenderer = createRenderer(cardCanvas, context);
+  return true;
+}
+
+function startTouchCardSpin(surface, item) {
+  if (hovered === surface && cardRaf) {
+    restoreStage();
+    return;
+  }
+  restoreStage();
+  if (!ensureCardRenderer()) return;
+  surface.classList.add('is-tilting');
+  const token = ++hoverVersion;
+  hovered = surface;
+  loadForm(item).then(images => {
+    if (token !== hoverVersion) return;
+    cardRenderer.set(images[0], images[1], { accessory: isAccessoryItem(item) });
+    surface.append(cardCanvas);
+    const start = performance.now();
+    const step = now => {
+      if (token !== hoverVersion || hovered !== surface || cardCanvas?.parentElement !== surface) return;
+      const t = (now - start) / 1000;
+      const nx = Math.sin(t * 1.45) * 0.65;
+      const ny = Math.cos(t * 0.95) * 0.25;
+      surface.style.setProperty('--gx', (50 + nx * 40).toFixed(1) + '%');
+      surface.style.setProperty('--gy', (46 - ny * 34).toFixed(1) + '%');
+      surface.style.setProperty('--sx', (-nx * 14).toFixed(1) + 'px');
+      cardRenderer.draw(nx * 0.62, -ny * 0.12, 0, { sx: nx, sy: ny, sStrength: 1.15, phase: t * 0.7 });
+      cardRaf = requestAnimationFrame(step);
+    };
+    cardRaf = requestAnimationFrame(step);
+  }).catch(() => {});
+}
+
 export function attachHover(surface, item) {
-  if (!renderer || !matchMedia('(hover:hover) and (pointer:fine)').matches || still.matches) return;
-  surface.onpointerenter = () => {
+  if (!renderer || still.matches) return;
+  let pressTimer = 0, touchStart = null, longPressed = false;
+  const finePointer = matchMedia('(hover:hover) and (pointer:fine)').matches;
+
+  surface.onpointerdown = e => {
+    if (e.pointerType === 'mouse' || e.button !== 0) return;
+    touchStart = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    longPressed = false;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => {
+      if (touchStart && !touchStart.moved) {
+        longPressed = true;
+        startTouchCardSpin(surface, item);
+      }
+    }, 300);
+  };
+
+  surface.onpointerenter = e => {
+    if (e.pointerType !== 'mouse' || !finePointer) return;
     surface.classList.add('is-tilting');
-    if (!cardRenderer) {
-      cardCanvas = document.createElement('canvas');
-      cardCanvas.setAttribute('aria-hidden', 'true');
-      const context = cardCanvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
-      if (!context) return;
-      cardRenderer = createRenderer(cardCanvas, context);
-    }
+    if (!ensureCardRenderer()) return;
     const token = ++hoverVersion;
     hovered = surface;
     loadForm(item).then(images => {
@@ -720,7 +857,16 @@ export function attachHover(surface, item) {
       cardRenderer.draw(0, 0, 0, { sx: 0, sy: 0.1, sStrength: 0.85, phase: 0 });
     }).catch(() => {});
   };
+
   surface.onpointermove = e => {
+    if (e.pointerType !== 'mouse') {
+      if (touchStart?.id === e.pointerId && Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y) > 10) {
+        touchStart.moved = true;
+        clearTimeout(pressTimer);
+      }
+      return;
+    }
+    if (!finePointer) return;
     const rect = surface.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
     const ny = (0.5 - (e.clientY - rect.top) / rect.height) * 2;
@@ -730,7 +876,20 @@ export function attachHover(surface, item) {
     if (cardCanvas?.parentElement !== surface) return;
     cardRenderer.draw(nx * 0.62, -ny * 0.12, 0, { sx: nx, sy: ny, sStrength: 1.15, phase: 0 });
   };
-  surface.onpointerleave = () => {
+
+  const endTouch = e => {
+    if (e.pointerType === 'mouse') return;
+    clearTimeout(pressTimer);
+    if (touchStart?.id === e.pointerId && !touchStart.moved && !longPressed) {
+      startTouchCardSpin(surface, item);
+    }
+    touchStart = null;
+  };
+  surface.onpointerup = endTouch;
+  surface.onpointercancel = endTouch;
+
+  surface.onpointerleave = e => {
+    if (e.pointerType !== 'mouse') return;
     surface.classList.remove('is-tilting');
     surface.style.setProperty('--gx', '46%');
     surface.style.setProperty('--gy', '38%');
@@ -741,6 +900,16 @@ export function attachHover(surface, item) {
 
 export function restoreStage() {
   hoverVersion++;
+  if (cardRaf) {
+    cancelAnimationFrame(cardRaf);
+    cardRaf = 0;
+  }
+  if (hovered) {
+    hovered.classList.remove('is-tilting');
+    hovered.style.setProperty('--gx', '46%');
+    hovered.style.setProperty('--gy', '38%');
+    hovered.style.setProperty('--sx', '0px');
+  }
   hovered = null;
   cardCanvas?.remove();
 }
@@ -775,6 +944,8 @@ document.querySelector('.exhibit').addEventListener('keydown', e => {
     pinned = null;
     macroMode = false;
     freeHover = false;
+    zoomArmed = false;
+    syncZoomUi();
     loupe.hidden = true;
     inspect(null);
   }

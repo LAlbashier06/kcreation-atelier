@@ -388,6 +388,74 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
   color: #514e43;
   max-width: 38ch;
 }
+.qr-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid #181916;
+  background: #181916;
+  color: #f6f2e9;
+  font-size: .82rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  transition: background-color .2s ease, border-color .2s ease, transform .18s ease;
+}
+.qr-save-btn svg {
+  width: 15px;
+  height: 15px;
+  color: var(--gold);
+  flex-shrink: 0;
+}
+.qr-save-btn:hover {
+  background: #272822;
+  border-color: #6b5222;
+}
+.qr-save-btn:active {
+  transform: scale(.98);
+}
+.qr-save-note {
+  margin: 0;
+  font-size: .78rem;
+  line-height: 1.48;
+  color: #514e43;
+  max-width: 40ch;
+}
+.stage-zoom-pill {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(24, 25, 22, .88);
+  border: 1px solid rgba(216, 184, 121, .45);
+  color: #f6f2e9;
+  font-size: .72rem;
+  backdrop-filter: blur(6px);
+}
+.stage-zoom-pill[hidden] {
+  display: none;
+}
+.stage-zoom-pill button {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(216, 184, 121, .55);
+  background: transparent;
+  color: var(--gold);
+  font-size: .68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+#stage.zoom-armed {
+  box-shadow: inset 0 0 0 1px rgba(216, 184, 121, .42);
+}
 .qr-pending {
   padding: 12px;
   background: #f3ece0;
@@ -1069,9 +1137,14 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
   border: 1px solid #d5cebe;
   background: radial-gradient(ellipse at 48% 40%, #efece2 0%, #dcd7c9 72%, #d1cbb9 100%);
   transform-style: preserve-3d;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   transition: border-color .28s ease, box-shadow .32s ease;
 }
-.card:hover .surface {
+.card:hover .surface,
+.card .surface.is-tilting {
   border-color: #b49456;
   box-shadow: 0 16px 34px #1819161a;
 }

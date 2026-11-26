@@ -7,10 +7,35 @@ const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 let base = 0, drag = null, hoveringStage = false;
 let renderer, angle = 0, pitch = 0, target = 0, tilt = 0, version = 0;
-let rafId = 0, floatY = 0;
+let angVel = 0, targetTilt = 0, devTiltX = 0, devTiltY = 0;
+let rafId = 0, floatY = 0, lastNow = 0;
 let spotX = 0, spotY = -0.15, spotTargetX = 0, spotTargetY = -0.15, spotActive = 0;
 let macroMode = false, freeHover = false;
 let userZoom = 1, targetZoom = 1, zoomArmed = false, pinch = null, pointerStart = null;
+let currentMood = 'atelier';
+let showcaseMode = false;
+let freezeMode = false;
+
+const MOODS = {
+  atelier: {
+    key: [1.04, 0.99, 0.91],
+    fill: [0.34, 0.31, 0.27],
+    rim: [0.95, 0.83, 0.58],
+    ambient: [0.24, 0.23, 0.21],
+  },
+  daylight: {
+    key: [1.00, 1.01, 1.03],
+    fill: [0.36, 0.38, 0.42],
+    rim: [0.92, 0.95, 1.00],
+    ambient: [0.27, 0.28, 0.30],
+  },
+  evening: {
+    key: [1.08, 0.88, 0.64],
+    fill: [0.22, 0.25, 0.34],
+    rim: [1.00, 0.78, 0.42],
+    ambient: [0.17, 0.17, 0.20],
+  },
+};
 
 const isAccessoryItem = item => item?.[2] === 'Accessories';
 
@@ -52,6 +77,9 @@ const reverseBtn = document.querySelector('#reverse');
 const zoomPill = document.querySelector('#stage-zoom-pill');
 const zoomLabel = document.querySelector('#stage-zoom-label');
 const zoomResetBtn = document.querySelector('#stage-zoom-reset');
+const moodButtons = [...document.querySelectorAll('#stage-moods [data-mood]')];
+const showcaseBtn = document.querySelector('#stage-showcase');
+const freezeBtn = document.querySelector('#stage-freeze');
 let marks = [], pinned = null, inspected = null;
 
 function showLoupeAt(u, v, label, { followPx = null } = {}) {
@@ -77,14 +105,16 @@ function showLoupeAt(u, v, label, { followPx = null } = {}) {
     lx = Math.max(pad, Math.min(sw - size - pad, lx));
     let ly = followPx.y - size / 2;
     ly = Math.max(pad, Math.min(sh - size - 36, ly));
-    loupe.style.left = lx.toFixed(0) + 'px';
-    loupe.style.top = ly.toFixed(0) + 'px';
+    loupe.style.left = '0px';
+    loupe.style.top = '0px';
     loupe.style.right = 'auto';
+    loupe.style.transform = `translate3d(${lx.toFixed(0)}px, ${ly.toFixed(0)}px, 0)`;
   } else {
     loupe.classList.remove('free-follow');
     loupe.style.left = '';
     loupe.style.top = '';
     loupe.style.right = '';
+    loupe.style.transform = '';
     loupe.classList.toggle('opposite', u > 0.55);
   }
 }
@@ -93,8 +123,8 @@ function inspect(mark) {
   if (inspected !== mark) {
     if (mark && !still.matches) {
       loupe.firstElementChild.animate(
-        [{ transform: 'scale(.92)', filter: 'brightness(.86)' }, { transform: 'scale(1)', filter: 'brightness(1)' }],
-        { duration: 220, easing: 'ease-out' }
+        [{ transform: 'scale(.9)', opacity: .82 }, { transform: 'scale(1)', opacity: 1 }],
+        { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
       );
     }
     inspected = mark;
@@ -112,8 +142,13 @@ function inspect(mark) {
     return;
   }
   const [label, u, v] = mark.data;
-  spotTargetX = (u - 0.5) * 1.4;
-  spotTargetY = (0.5 - v) * 1.4;
+  spotTargetX = (u - 0.5) * 1.45;
+  spotTargetY = (0.5 - v) * 1.45;
+  if (!drag && !freezeMode) {
+    const yawFocus = (u - 0.5) * -0.22;
+    const pitchFocus = (v - 0.5) * 0.08;
+    rotate(base + yawFocus, pitchFocus);
+  }
   showLoupeAt(u, v, label);
 }
 
@@ -172,64 +207,9 @@ function positionPins(aspect, depthAt) {
   }
 }
 
-function createRenderer(canvas, gl) {
+function compileProgram(gl, vsSource, fsSource) {
   const program = gl.createProgram();
-  for (const [kind, source] of [[gl.VERTEX_SHADER, `
-    attribute vec3 point;
-    attribute vec2 uv;
-    varying vec2 tex;
-    varying vec3 vPos;
-    varying float light, spotGlow, sheen;
-    uniform vec2 turn, scale, spotPos;
-    uniform float detailShift, side, rigid, floatOffset, spotStrength, lightPhase;
-    void main() {
-      float hem = smoothstep(.25, 1., uv.y);
-      float sway = (1. - rigid) * hem * sin(turn.x) * .042 * sin(uv.y * 3.2 + uv.x * 4.);
-      float x = (point.x + sway) * cos(turn.x) + side * point.z * sin(turn.x);
-      float z = side * point.z * cos(turn.x) - point.x * sin(turn.x);
-      float y = point.y * cos(turn.y) - z * sin(turn.y) + floatOffset;
-      z = z * cos(turn.y) + point.y * sin(turn.y);
-      float perspective = 3.8 / (3.8 - z);
-      gl_Position = vec4(vec2(x, y - detailShift) * scale * perspective, -z * .5, 1.);
-      tex = uv;
-      vPos = vec3(x, y, z);
-      // Base sculpted studio key + subtle rim lift.
-      light = .96 + .18 * z - .09 * x + .035 * point.y;
-      // Interactive directional studio spotlight tracking cursor or calm sweep.
-      vec2 sp = vec2(spotPos.x * .72, spotPos.y * .92);
-      float dSpot = length(vec2(x, y) - sp);
-      spotGlow = exp(-dSpot * dSpot * 2.4) * max(0., z + .38) * spotStrength;
-      float sweep = sin(turn.x * 1.45 + lightPhase) * .48;
-      float glint = exp(-pow((x - mix(sweep, sp.x, clamp(spotStrength, 0., 1.))) / .38, 2.)) * max(0., z + .16);
-      sheen = glint * (rigid > .5 ? .24 : .15);
-    }`], [gl.FRAGMENT_SHADER, `
-    precision mediump float;
-    varying vec2 tex;
-    varying vec3 vPos;
-    varying float light, spotGlow, sheen;
-    uniform sampler2D fabric;
-    uniform float lining, solid, profileBlend, metallic;
-    uniform vec3 profileCloth;
-    void main() {
-      vec4 c = texture2D(fabric, tex);
-      if (solid < .5 && c.a < .45) discard;
-      float luma = dot(c.rgb, vec3(.299, .587, .114));
-      vec3 keyLit = c.rgb * (light + spotGlow * .24);
-      vec3 highlight = (sheen * (metallic > .5 ? 1.2 : .85) + spotGlow * .12) * smoothstep(.20, .86, luma) * vec3(1., .95, .84);
-      vec3 color = keyLit + highlight;
-      if (lining > .5 && !gl_FrontFacing) {
-        vec2 local = (tex - vec2(.5, .46)) * vec2(1.9, 1.4);
-        float curve = clamp(dot(local, local), 0., 1.);
-        float brushed = .017 * sin(tex.y * 1280. + 5. * sin(tex.x * 7.));
-        float value = .37 + .19 * curve - .075 * local.x + .04 * cos(tex.y * 15.) + brushed;
-        color = vec3(value * .98, value, value * 1.025);
-      }
-      // Seamlessly blend edge depth into front fabric tone so edges never show dark seams.
-      float fabricShade = clamp(dot(color - profileCloth, vec3(.2126, .7152, .0722)), -.16, .16);
-      vec3 profile = profileCloth * (light + spotGlow * .16) + fabricShade * .45;
-      color = mix(color, profile, profileBlend);
-      gl_FragColor = vec4(color, 1.);
-    }`]]) {
+  for (const [kind, source] of [[gl.VERTEX_SHADER, vsSource], [gl.FRAGMENT_SHADER, fsSource]]) {
     const shader = gl.createShader(kind);
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
@@ -237,18 +217,280 @@ function createRenderer(canvas, gl) {
     gl.attachShader(program, shader);
   }
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error('Mesh program unavailable');
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program) || 'Mesh program unavailable');
+  return program;
+}
+
+function buildGeometry(pixels, aspect, openShell, accessoryMode) {
+  const nx = 128, ny = 160;
+  const width = nx + 1;
+  const height = ny + 1;
+  const total = width * height;
+  const fullLength = aspect < 0.63;
+  const dx = (2 * aspect) / nx;
+  const dy = 2 / ny;
+  const diag = Math.hypot(dx, dy);
+
+  const solidMask = new Uint8Array(total);
+  for (let j = 1; j < ny; j++) {
+    for (let i = 1; i < nx; i++) {
+      const k = j * width + i;
+      if (pixels[k * 4 + 3] >= 235) solidMask[k] = 1;
+    }
+  }
+
+  const dist = new Float32Array(total);
+  for (let j = 1; j < ny; j++) {
+    for (let i = 1; i < nx; i++) {
+      const k = j * width + i;
+      if (!solidMask[k]) continue;
+      dist[k] = Math.min(
+        dist[k - 1] + dx,
+        dist[k - width] + dy,
+        dist[k - width - 1] + diag,
+        dist[k - width + 1] + diag
+      );
+    }
+  }
+  for (let j = ny - 1; j >= 1; j--) {
+    for (let i = nx - 1; i >= 1; i--) {
+      const k = j * width + i;
+      if (!solidMask[k]) continue;
+      dist[k] = Math.min(
+        dist[k],
+        dist[k + 1] + dx,
+        dist[k + width] + dy,
+        dist[k + width + 1] + diag,
+        dist[k + width - 1] + diag
+      );
+    }
+  }
+
+  // Two light smoothing passes inside the opaque core remove grid stair-stepping.
+  let smoothDist = new Float32Array(dist);
+  for (let pass = 0; pass < 2; pass++) {
+    const next = new Float32Array(total);
+    for (let j = 1; j < ny; j++) {
+      for (let i = 1; i < nx; i++) {
+        const k = j * width + i;
+        if (!solidMask[k]) continue;
+        next[k] = (
+          smoothDist[k] * 4 +
+          smoothDist[k - 1] + smoothDist[k + 1] +
+          smoothDist[k - width] + smoothDist[k + width]
+        ) * 0.125;
+      }
+    }
+    smoothDist = next;
+  }
+
+  const zField = new Float32Array(total);
+  const px = new Float32Array(total);
+  const py = new Float32Array(total);
+  for (let j = 0; j <= ny; j++) {
+    const v = j / ny;
+    const y = 1 - 2 * v;
+    for (let i = 0; i <= nx; i++) {
+      const u = i / nx;
+      const k = j * width + i;
+      px[k] = (u * 2 - 1) * aspect;
+      py[k] = y;
+      const d = smoothDist[k];
+      if (d <= 0) {
+        zField[k] = 0;
+        continue;
+      }
+      if (accessoryMode) {
+        const radius = aspect > 1.35 ? 0.105 : 0.125;
+        const t = Math.min(1, d / radius);
+        const s = t * t * (3 - 2 * t);
+        zField[k] = radius * s;
+      } else {
+        const waist = fullLength ? 0.36 : 0.69;
+        const waistCurve = Math.exp(-Math.pow((v - waist) / 0.14, 2));
+        const chest = Math.exp(-Math.pow((v - waist * 0.48) / 0.19, 2));
+        const baseRadius = openShell ? 0.115 : fullLength ? 0.165 : 0.195;
+        const radius = baseRadius * (1 + 0.14 * chest - 0.18 * waistCurve);
+        const t = Math.min(1, d / radius);
+        const s = t * t * (3 - 2 * t);
+        const pleat = 1 + 0.025 * s * Math.sin(u * 22 + v * 3.5);
+        zField[k] = radius * s * pleat;
+      }
+    }
+  }
+
+  const normals = new Float32Array(total * 3);
+  for (let j = 0; j <= ny; j++) {
+    const jm = Math.max(0, j - 1), jp = Math.min(ny, j + 1);
+    const spanY = (jp - jm) * dy || dy;
+    for (let i = 0; i <= nx; i++) {
+      const im = Math.max(0, i - 1), ip = Math.min(nx, i + 1);
+      const spanX = (ip - im) * dx || dx;
+      const k = j * width + i;
+      const dzdx = (zField[j * width + ip] - zField[j * width + im]) / spanX;
+      const dzdy = (zField[jm * width + i] - zField[jp * width + i]) / spanY;
+      const nxv = -dzdx, nyv = -dzdy, nzv = 1;
+      const len = Math.hypot(nxv, nyv, nzv) || 1;
+      normals[k * 3] = nxv / len;
+      normals[k * 3 + 1] = nyv / len;
+      normals[k * 3 + 2] = nzv / len;
+    }
+  }
+
+  const vertices = [];
+  const pushVertex = (k, u, v) => {
+    const n3 = k * 3;
+    vertices.push(px[k], py[k], zField[k], normals[n3], normals[n3 + 1], normals[n3 + 2], u, v);
+  };
+  for (let j = 0; j < ny; j++) {
+    const v0 = j / ny, v1 = (j + 1) / ny;
+    for (let i = 0; i < nx; i++) {
+      const k00 = j * width + i;
+      const k10 = k00 + 1;
+      const k01 = k00 + width;
+      const k11 = k01 + 1;
+      if (
+        pixels[k00 * 4 + 3] <= 6 &&
+        pixels[k10 * 4 + 3] <= 6 &&
+        pixels[k01 * 4 + 3] <= 6 &&
+        pixels[k11 * 4 + 3] <= 6
+      ) continue;
+      const u0 = i / nx, u1 = (i + 1) / nx;
+      pushVertex(k00, u0, v0);
+      pushVertex(k10, u1, v0);
+      pushVertex(k01, u0, v1);
+      pushVertex(k10, u1, v0);
+      pushVertex(k11, u1, v1);
+      pushVertex(k01, u0, v1);
+    }
+  }
+
+  return {
+    data: new Float32Array(vertices),
+    count: vertices.length / 8,
+    depthAt(u, v) {
+      const i = Math.max(0, Math.min(nx, Math.round(u * nx)));
+      const j = Math.max(0, Math.min(ny, Math.round(v * ny)));
+      return zField[j * width + i];
+    },
+  };
+}
+
+function createRenderer(canvas, gl) {
+  const program = compileProgram(gl, `
+    attribute vec3 point;
+    attribute vec3 normal;
+    attribute vec2 uv;
+    varying vec2 tex;
+    varying vec3 vNorm, vPos;
+    uniform vec2 turn, scale;
+    uniform float side, rigid, floatOffset, restComp;
+    void main() {
+      float coreMask = smoothstep(.002, .055, point.z);
+      float hem = smoothstep(.28, .96, uv.y) * coreMask;
+      float breath = (1. - rigid) * hem * sin(turn.x) * .018 * sin(uv.y * 3.1 + uv.x * 3.8);
+      float sx = point.x + breath;
+      float sy = point.y;
+      float sz = side * point.z;
+
+      float cx = cos(turn.x), sxr = sin(turn.x);
+      float cy = cos(turn.y), syr = sin(turn.y);
+
+      float x1 = sx * cx + sz * sxr;
+      float z1 = sz * cx - sx * sxr;
+      float y2 = sy * cy - z1 * syr + floatOffset;
+      float z2 = z1 * cy + sy * syr;
+
+      float nsz = side * normal.z;
+      float nx1 = normal.x * cx + nsz * sxr;
+      float nz1 = nsz * cx - normal.x * sxr;
+      float ny2 = normal.y * cy - nz1 * syr;
+      float nz2 = nz1 * cy + normal.y * syr;
+
+      float perspective = mix(3.8 / (3.8 - z2), 1., restComp);
+      gl_Position = vec4(vec2(x1, y2) * scale * perspective, -z2 * .45, 1.);
+      tex = uv;
+      vPos = vec3(x1, y2, z2);
+      vNorm = normalize(vec3(nx1, ny2, nz2));
+    }`, `
+    precision mediump float;
+    varying vec2 tex;
+    varying vec3 vNorm, vPos;
+    uniform sampler2D fabric;
+    uniform vec2 spotPos, texel;
+    uniform float spotStrength, lightPhase, lining, metallic;
+    uniform vec3 uKeyColor, uFillColor, uRimColor, uAmbient;
+    void main() {
+      vec4 c = texture2D(fabric, tex);
+      if (c.a < .03) discard;
+
+      // Protect semi-transparent WebP edges from bilinear darkening toward [0,0,0,0] neighbors.
+      vec3 albedo = mix(min(vec3(1.), c.rgb / max(c.a, .62)), c.rgb, smoothstep(.45, .96, c.a));
+
+      vec3 N = normalize(vNorm);
+      if (!gl_FrontFacing) N = -N;
+      vec3 V = vec3(0., 0., 1.);
+
+      vec3 Lkey = normalize(vec3(.32 + spotPos.x * .45, .42 + spotPos.y * .32, .85));
+      vec3 Lfill = normalize(vec3(-.58, -.16, .62));
+      float wrapKey = clamp((dot(N, Lkey) + .52) / 1.52, 0., 1.);
+      float wrapFill = clamp((dot(N, Lfill) + .45) / 1.45, 0., 1.);
+
+      vec2 sp = vec2(spotPos.x * .72, spotPos.y * .90);
+      float dSpot = length(vPos.xy - sp);
+      float spotMask = exp(-dSpot * dSpot * 2.15) * (.35 + .65 * spotStrength);
+
+      vec3 lit = albedo * (uAmbient + uKeyColor * (.64 + .32 * wrapKey) + uFillColor * (.24 + .28 * wrapFill));
+      lit += albedo * uKeyColor * spotMask * (.08 + .12 * wrapKey);
+
+      // Grazing Fresnel rim glow lifts silhouette edges subtly against the obsidian stage.
+      float fresnel = pow(1. - clamp(dot(N, V), 0., 1.), 2.6);
+      float sweep = .75 + .25 * sin(vPos.x * 2.1 + lightPhase);
+      lit += uRimColor * fresnel * (metallic > .5 ? .22 : .13) * sweep * (.4 + .6 * albedo);
+
+      // Embroidery & metallic shimmer: isolate textured relief contrast so flat cloth never blows out.
+      vec3 cL = texture2D(fabric, tex - vec2(texel.x * 1.5, 0.)).rgb;
+      vec3 cR = texture2D(fabric, tex + vec2(texel.x * 1.5, 0.)).rgb;
+      vec3 cU = texture2D(fabric, tex - vec2(0., texel.y * 1.5)).rgb;
+      vec3 cD = texture2D(fabric, tex + vec2(0., texel.y * 1.5)).rgb;
+      float relief = clamp(length(cR - cL) + length(cD - cU), 0., 1.2);
+      float detailMask = smoothstep(.07, .34, relief);
+      vec3 H = normalize(Lkey + V);
+      float spec = pow(max(dot(N, H), 0.), metallic > .5 ? 22. : 14.);
+      float shimmer = spec * (metallic > .5 ? .26 : .15 * detailMask) * (.55 + .45 * spotMask);
+      lit += uRimColor * shimmer;
+
+      if (lining > .5 && !gl_FrontFacing) {
+        vec2 local = (tex - vec2(.5, .46)) * vec2(1.9, 1.4);
+        float curve = clamp(dot(local, local), 0., 1.);
+        float brushed = .016 * sin(tex.y * 1280. + 5. * sin(tex.x * 7.));
+        float value = .37 + .19 * curve - .075 * local.x + .04 * cos(tex.y * 15.) + brushed;
+        lit = vec3(value * .98, value, value * 1.025) * (.86 + .16 * wrapKey);
+      }
+
+      // Soft luminance shoulder roll-off above 0.76 prevents highlight blowout on bright ivory barongs.
+      float lum = dot(lit, vec3(.299, .587, .114));
+      if (lum > .76) {
+        float targetLum = .76 + (lum - .76) / (1. + (lum - .76) * 2.25);
+        lit *= targetLum / max(lum, .0001);
+      }
+
+      gl_FragColor = vec4(clamp(lit, 0., 1.), c.a);
+    }`);
+
   gl.useProgram(program);
   gl.enable(gl.DEPTH_TEST);
-  gl.enable(gl.CULL_FACE);
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  for (const [name, size, offset] of [['point', 3, 0], ['uv', 2, 12]]) {
+  for (const [name, size, offset] of [['point', 3, 0], ['normal', 3, 12], ['uv', 2, 24]]) {
     const loc = gl.getAttribLocation(program, name);
     gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 20, offset);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 32, offset);
   }
+
   const textures = Array.from({ length: 2 }, () => {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -261,150 +503,58 @@ function createRenderer(canvas, gl) {
     return texture;
   });
 
-  const uRotation = gl.getUniformLocation(program, 'turn');
-  const uScale = gl.getUniformLocation(program, 'scale');
-  const uSpotPos = gl.getUniformLocation(program, 'spotPos');
-  const uSpotStrength = gl.getUniformLocation(program, 'spotStrength');
-  const uLightPhase = gl.getUniformLocation(program, 'lightPhase');
-  const uProfileCloth = gl.getUniformLocation(program, 'profileCloth');
-  const uProfileBlend = gl.getUniformLocation(program, 'profileBlend');
-  const uRigid = gl.getUniformLocation(program, 'rigid');
-  const uMetallic = gl.getUniformLocation(program, 'metallic');
-  const uFloat = gl.getUniformLocation(program, 'floatOffset');
-  const uDetailShift = gl.getUniformLocation(program, 'detailShift');
-  const uLining = gl.getUniformLocation(program, 'lining');
-  const uSolid = gl.getUniformLocation(program, 'solid');
-  const uSide = gl.getUniformLocation(program, 'side');
+  const u = {
+    turn: gl.getUniformLocation(program, 'turn'),
+    scale: gl.getUniformLocation(program, 'scale'),
+    side: gl.getUniformLocation(program, 'side'),
+    rigid: gl.getUniformLocation(program, 'rigid'),
+    floatOffset: gl.getUniformLocation(program, 'floatOffset'),
+    restComp: gl.getUniformLocation(program, 'restComp'),
+    spotPos: gl.getUniformLocation(program, 'spotPos'),
+    texel: gl.getUniformLocation(program, 'texel'),
+    spotStrength: gl.getUniformLocation(program, 'spotStrength'),
+    lightPhase: gl.getUniformLocation(program, 'lightPhase'),
+    lining: gl.getUniformLocation(program, 'lining'),
+    metallic: gl.getUniformLocation(program, 'metallic'),
+    keyColor: gl.getUniformLocation(program, 'uKeyColor'),
+    fillColor: gl.getUniformLocation(program, 'uFillColor'),
+    rimColor: gl.getUniformLocation(program, 'uRimColor'),
+    ambient: gl.getUniformLocation(program, 'uAmbient'),
+  };
 
-  let count = 0, rimCount = 0, aspect = 1, openShell = false, accessoryMode = false, depthAt = () => 0;
+  let count = 0, aspect = 1, openShell = false, accessoryMode = false;
+  let texSize = [1 / 880, 1 / 1000];
+  let depthAt = () => 0;
 
   return {
     getAspect() { return aspect; },
     set(image, back, opts = {}) {
       aspect = image.width / image.height;
+      texSize = [1 / Math.max(1, image.width), 1 / Math.max(1, image.height)];
       openShell = image.src.endsWith('/creative2-form.webp');
       accessoryMode = Boolean(opts.accessory);
 
       const sample = document.createElement('canvas');
-      const nx = 100, ny = 140;
-      sample.width = nx + 1;
-      sample.height = ny + 1;
+      sample.width = 129;
+      sample.height = 161;
       const ctx = sample.getContext('2d');
-      ctx.drawImage(image, 0, 0, nx + 1, ny + 1);
-      const pixels = ctx.getImageData(0, 0, nx + 1, ny + 1).data;
-      const vertices = [], rows = [];
-      const fullLength = aspect < 0.63;
+      ctx.drawImage(image, 0, 0, 129, 161);
+      const pixels = ctx.getImageData(0, 0, 129, 161).data;
+      const geo = buildGeometry(pixels, aspect, openShell, accessoryMode);
+      count = geo.count;
+      depthAt = geo.depthAt;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, geo.data, gl.STATIC_DRAW);
 
-      const clothSamples = [[], [], []];
-      for (let y = 15; y < ny * 0.75; y++) {
-        for (let x = 0; x <= nx; x++) {
-          if (!accessoryMode && x > nx * 0.33 && x < nx * 0.67) continue;
-          const pixel = (y * (nx + 1) + x) * 4;
-          if (pixels[pixel + 3] < 230) continue;
-          clothSamples.forEach((channel, c) => channel.push(pixels[pixel + c]));
-        }
-      }
-      gl.uniform3fv(uProfileCloth, clothSamples.map(channel => {
-        channel.sort((a, b) => a - b);
-        return (channel[Math.floor(channel.length / 2)] ?? 50) / 255;
-      }));
-
-      // Distance transform gives smooth rounded sculptural volume matching each garment's exact silhouette.
-      const width = nx + 1;
-      const dist = new Float32Array(width * (ny + 1));
-      for (let j = 0; j <= ny; j++) {
-        for (let i = 0; i <= nx; i++) {
-          const k = j * width + i;
-          dist[k] = i && j && i < nx && j < ny && pixels[k * 4 + 3] > 95
-            ? Math.min(dist[k - 1] + aspect / nx, dist[k - width] + 1 / ny)
-            : 0;
-        }
-      }
-      for (let j = ny - 1; j > 0; j--) {
-        for (let i = nx - 1; i > 0; i--) {
-          const k = j * width + i;
-          dist[k] = Math.min(dist[k], dist[k + 1] + aspect / nx, dist[k + width] + 1 / ny);
-        }
-      }
-      for (let j = 0; j <= ny; j++) {
-        const row = [];
-        for (let i = 0; i <= nx; i++) {
-          const u = i / nx, v = j / ny, d = dist[j * width + i];
-          let z;
-          if (accessoryMode) {
-            const radius = aspect > 1.35 ? 0.14 : 0.18;
-            const t = Math.min(1, d / radius);
-            z = 0.004 + radius * Math.sqrt(t * (2 - t));
-          } else {
-            const waist = fullLength ? 0.36 : 0.69;
-            const waistCurve = Math.exp(-Math.pow((v - waist) / 0.13, 2));
-            const chest = Math.exp(-Math.pow((v - waist * 0.48) / 0.18, 2));
-            const radius = (openShell ? 0.15 : fullLength ? 0.24 : 0.31) * (1 + 0.17 * chest - 0.23 * waistCurve);
-            const t = Math.min(1, d / radius);
-            z = 0.002 + radius * Math.sqrt(t * (2 - t)) * (1 + 0.035 * Math.sin(u * 24 + v * 4));
-          }
-          row.push([(u * 2 - 1) * aspect, 1 - 2 * v, z, u, v]);
-        }
-        rows.push(row);
-      }
-      depthAt = (u, v) => rows[Math.round(v * ny)][Math.round(u * nx)][2];
-
-      const rim = [];
-      function node(i, j) {
-        if (i >= 0 && i <= nx && j >= 0 && j <= ny) {
-          return { p: rows[j][i], a: pixels[(j * width + i) * 4 + 3] };
-        }
-        const u = i / nx, v = j / ny;
-        return { p: [(2 * u - 1) * aspect, 1 - 2 * v, 0.021, u, v], a: 0 };
-      }
-      function triangle(tri) {
-        const poly = [], edge = [];
-        for (let n = 0; n < 3; n++) {
-          const a = tri[n], b = tri[(n + 1) % 3];
-          if (a.a > 127.5) poly.push(a.p);
-          if ((a.a > 127.5) === (b.a > 127.5)) continue;
-          const t = (127.5 - a.a) / (b.a - a.a);
-          const p = a.p.map((value, k) => value + (b.p[k] - value) * t);
-          p[2] = accessoryMode ? 0.004 : 0.002;
-          const inner = a.a > b.a ? a.p : b.p;
-          const ix = Math.max(1, Math.min(nx - 1, Math.round(inner[3] * nx)));
-          const iy = Math.max(1, Math.min(ny - 1, Math.round(inner[4] * ny)));
-          const k = iy * width + ix;
-          const gx = dist[k + 1] - dist[k - 1], gy = dist[k + width] - dist[k - width];
-          const length = Math.hypot(gx, gy) || 1;
-          p[3] = Math.max(0, Math.min(1, inner[3] + 1.3 * gx / (length * nx)));
-          p[4] = Math.max(0, Math.min(1, inner[4] + 1.3 * gy / (length * ny)));
-          poly.push(p);
-          edge.push(p);
-        }
-        for (let n = 1; n + 1 < poly.length; n++) {
-          vertices.push(...poly[0], ...poly[n], ...poly[n + 1]);
-        }
-        if (edge.length === 2) {
-          const [a, b] = edge, ar = [...a], br = [...b];
-          ar[2] *= -1; br[2] *= -1;
-          rim.push(...a, ...b, ...ar, ...b, ...br, ...ar);
-        }
-      }
-      for (let j = -1; j <= ny; j++) {
-        for (let i = -1; i <= nx; i++) {
-          const a = node(i, j), b = node(i + 1, j), c = node(i, j + 1), d = node(i + 1, j + 1);
-          triangle([a, b, c]);
-          triangle([b, d, c]);
-        }
-      }
-      count = vertices.length / 5;
-      rimCount = rim.length / 5;
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices.concat(rim)), gl.STATIC_DRAW);
-
-      const pair = [image, back];
-      for (const [i, source] of pair.entries()) {
+      for (const [i, source] of [image, back].entries()) {
         gl.bindTexture(gl.TEXTURE_2D, textures[i]);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       }
     },
-    positionPins() { positionPins(aspect, depthAt); },
-    draw(angleVal, pitchVal, yOffset = 0, { sx = 0, sy = 0, sStrength = 0.65, phase = 0 } = {}) {
+    positionPins() {
+      positionPins(aspect, depthAt);
+    },
+    draw(angleVal, pitchVal, yOffset = 0, { sx = 0, sy = 0, sStrength = 0.65, phase = 0, mood = 'atelier' } = {}) {
       const dpr = Math.min(devicePixelRatio || 1, 2);
       const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
       if (!w || !h) return;
@@ -413,38 +563,39 @@ function createRenderer(canvas, gl) {
         canvas.height = h;
       }
       gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const zoom = Math.min(0.88, 0.88 * w / h / aspect) * userZoom;
-      gl.uniform2f(uScale, zoom * h / w, zoom);
-      gl.uniform1f(uDetailShift, 0);
-      gl.uniform2f(uRotation, angleVal, pitchVal);
-      gl.uniform2f(uSpotPos, sx, sy);
-      gl.uniform1f(uSpotStrength, sStrength);
-      gl.uniform1f(uLightPhase, phase);
-      gl.uniform1f(uRigid, accessoryMode ? 1 : 0);
-      gl.uniform1f(uMetallic, accessoryMode ? 1 : 0);
-      gl.uniform1f(uFloat, yOffset);
 
-      const profile = Math.max(0, 1 - Math.abs(Math.cos(angleVal)) / 0.55);
-      const blend = openShell ? 0 : (accessoryMode ? 0.42 : 1) * profile * profile * (3 - 2 * profile);
-      gl.uniform1f(uProfileBlend, blend);
+      const m = MOODS[mood] || MOODS.atelier;
+      const restMag = Math.abs(Math.sin(angleVal)) + Math.abs(pitchVal);
+      const restComp = Math.max(0, 1 - restMag * 6);
 
-      for (let i = 0; i < 2; i++) {
+      gl.uniform2f(u.scale, zoom * h / w, zoom);
+      gl.uniform2f(u.turn, angleVal, pitchVal);
+      gl.uniform1f(u.rigid, accessoryMode ? 1 : 0);
+      gl.uniform1f(u.metallic, accessoryMode ? 1 : 0);
+      gl.uniform1f(u.floatOffset, yOffset);
+      gl.uniform1f(u.restComp, restComp);
+      gl.uniform2f(u.spotPos, sx, sy);
+      gl.uniform2f(u.texel, texSize[0], texSize[1]);
+      gl.uniform1f(u.spotStrength, sStrength);
+      gl.uniform1f(u.lightPhase, phase);
+      gl.uniform3fv(u.keyColor, m.key);
+      gl.uniform3fv(u.fillColor, m.fill);
+      gl.uniform3fv(u.rimColor, m.rim);
+      gl.uniform3fv(u.ambient, m.ambient);
+
+      const order = Math.cos(angleVal) < 0 ? [0, 1] : [1, 0];
+      for (const i of order) {
         const inside = openShell && i === 0;
         if (inside) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
-        gl.uniform1f(uLining, inside ? 1 : 0);
-        gl.uniform1f(uSolid, i && openShell ? 0 : 1);
+        gl.uniform1f(u.lining, inside ? 1 : 0);
         gl.frontFace(i ? gl.CCW : gl.CW);
         gl.bindTexture(gl.TEXTURE_2D, textures[i]);
-        gl.uniform1f(uSide, i ? -1 : 1);
+        gl.uniform1f(u.side, i ? -1 : 1);
         gl.drawArrays(gl.TRIANGLES, 0, count);
       }
-      gl.disable(gl.CULL_FACE);
-      gl.uniform1f(uSide, 1);
-      gl.uniform1f(uSolid, 1);
-      gl.uniform1f(uLining, 0);
-      gl.bindTexture(gl.TEXTURE_2D, textures[0]);
-      gl.drawArrays(gl.TRIANGLES, count, rimCount);
     },
   };
 }
@@ -477,6 +628,7 @@ function drawStage(now = performance.now()) {
       sy: spotY,
       sStrength: 0.55 + spotActive * 0.75,
       phase: t * 0.7,
+      mood: currentMood,
     });
   } else if (frontPhoto?.naturalWidth) {
     positionPins(frontPhoto.naturalWidth / frontPhoto.naturalHeight, () => 0);
@@ -490,49 +642,88 @@ function drawStage(now = performance.now()) {
 
 function ensureLoop() {
   if (rafId) return;
+  lastNow = performance.now();
   rafId = requestAnimationFrame(tick);
+}
+
+function damp(current, goal, lambda, dt) {
+  return current + (goal - current) * (1 - Math.exp(-lambda * dt));
 }
 
 function tick(now) {
   rafId = 0;
+  const dt = Math.min(0.05, Math.max(0.001, (now - (lastNow || now)) / 1000));
+  lastNow = now;
   const t = (now - t0) / 1000;
   const reduce = still.matches;
 
-  if (!reduce && renderer && !canvas.hidden && !drag && !hoveringStage && !pinned && !macroMode) {
-    if (isAccessoryItem(activeItem)) {
-      const wantA = base + Math.sin(t * 0.72) * 0.42;
-      const wantP = Math.sin(t * 0.48) * 0.085;
-      floatY = Math.sin(t * 1.15) * 0.022;
-      angle += (wantA - angle) * 0.08;
-      pitch += (wantP - pitch) * 0.08;
-      spotTargetX = Math.sin(t * 0.85) * 0.55;
-      spotTargetY = Math.cos(t * 0.55) * 0.25;
-      spotActive += (0.55 - spotActive) * 0.06;
-    } else {
-      const wantA = base + Math.sin(t * 0.62) * 0.16;
-      const wantP = Math.sin(t * 0.44) * 0.036;
-      floatY = Math.sin(t * 0.9) * 0.008;
-      angle += (wantA - angle) * 0.06;
-      pitch += (wantP - pitch) * 0.06;
-      spotTargetX = Math.sin(t * 0.65) * 0.52;
-      spotTargetY = 0.15 + Math.cos(t * 0.45) * 0.25;
-      spotActive += (0.42 - spotActive) * 0.05;
-    }
-  } else {
-    angle += (target - angle) * (reduce ? 1 : 0.18);
-    pitch += (tilt - pitch) * (reduce ? 1 : 0.18);
-    floatY *= 0.84;
-    const wantSpot = hoveringStage || pinned || macroMode ? 1 : 0.25;
-    spotActive += (wantSpot - spotActive) * 0.12;
+  const showcasePaused = !showcaseMode || Boolean(drag) || hoveringStage || Boolean(pinned) || macroMode || targetZoom > 1.05;
+
+  if (!freezeMode && !reduce && Math.abs(angVel) > 0.005 && !drag) {
+    base += angVel * dt;
+    target = base;
+    angVel *= Math.exp(-5.5 * dt);
+    const back = Math.cos(base) < 0;
+    if (reverseBtn) reverseBtn.textContent = back ? 'View front' : 'View back';
+  } else if (freezeMode || Math.abs(angVel) <= 0.005) {
+    angVel = 0;
   }
 
-  spotX += (spotTargetX - spotX) * 0.14;
-  spotY += (spotTargetY - spotY) * 0.14;
-  userZoom += (targetZoom - userZoom) * (reduce ? 1 : 0.18);
+  if (freezeMode) {
+    floatY = 0;
+    angVel = 0;
+    angle = damp(angle, target, reduce ? 99 : 14, dt);
+    pitch = damp(pitch, tilt, reduce ? 99 : 14, dt);
+    spotActive = damp(spotActive, hoveringStage || pinned || macroMode ? 0.9 : 0.35, 9, dt);
+  } else if (!reduce && renderer && !canvas.hidden && !drag && !hoveringStage && !pinned && !macroMode) {
+    if (!showcasePaused) {
+      base += 0.36 * dt;
+      target = base;
+      const back = Math.cos(base) < 0;
+      if (reverseBtn) reverseBtn.textContent = back ? 'View front' : 'View back';
+      floatY = damp(floatY, Math.sin(t * 0.9) * (isAccessoryItem(activeItem) ? 0.015 : 0.006), 6, dt);
+      angle = damp(angle, target, 10, dt);
+      pitch = damp(pitch, devTiltY, 8, dt);
+      spotTargetX = Math.sin(t * 0.7) * 0.45;
+      spotTargetY = 0.14 + Math.cos(t * 0.45) * 0.2;
+      spotActive = damp(spotActive, 0.52, 5, dt);
+    } else if (isAccessoryItem(activeItem)) {
+      const wantA = base + Math.sin(t * 0.72) * 0.38 + devTiltX;
+      const wantP = Math.sin(t * 0.48) * 0.08 + devTiltY;
+      floatY = damp(floatY, Math.sin(t * 1.15) * 0.018, 8, dt);
+      angle = damp(angle, wantA, 6, dt);
+      pitch = damp(pitch, wantP, 6, dt);
+      spotTargetX = Math.sin(t * 0.85) * 0.55;
+      spotTargetY = Math.cos(t * 0.55) * 0.25;
+      spotActive = damp(spotActive, 0.55, 5, dt);
+    } else {
+      // Weightless atelier breathing float with natural silhouette repose.
+      const wantA = base + Math.sin(t * 0.52) * 0.10 + devTiltX;
+      const wantP = Math.sin(t * 0.38) * 0.025 + devTiltY;
+      floatY = damp(floatY, Math.sin(t * 0.85) * 0.0085, 6, dt);
+      angle = damp(angle, wantA, 5.2, dt);
+      pitch = damp(pitch, wantP, 5.2, dt);
+      spotTargetX = Math.sin(t * 0.6) * 0.48;
+      spotTargetY = 0.15 + Math.cos(t * 0.42) * 0.22;
+      spotActive = damp(spotActive, 0.44, 4.5, dt);
+    }
+  } else {
+    angle = damp(angle, target + (drag ? 0 : devTiltX), reduce ? 99 : 13, dt);
+    pitch = damp(pitch, tilt + (drag ? 0 : devTiltY), reduce ? 99 : 13, dt);
+    floatY = damp(floatY, 0, 10, dt);
+    const wantSpot = hoveringStage || pinned || macroMode ? 1 : 0.25;
+    spotActive = damp(spotActive, wantSpot, 8, dt);
+  }
+
+  spotX = damp(spotX, spotTargetX, 10, dt);
+  spotY = damp(spotY, spotTargetY, 10, dt);
+  userZoom = damp(userZoom, targetZoom, reduce ? 99 : 14, dt);
   drawStage(now);
 
-  const moving = !reduce && renderer && !canvas.hidden;
-  const settling = Math.abs(target - angle) + Math.abs(tilt - pitch) + Math.abs(spotTargetX - spotX) + Math.abs(targetZoom - userZoom) > 0.002;
+  const moving = !freezeMode && !reduce && renderer && !canvas.hidden;
+  const settling =
+    Math.abs(angVel) > 0.005 ||
+    Math.abs(target - angle) + Math.abs(tilt - pitch) + Math.abs(spotTargetX - spotX) + Math.abs(targetZoom - userZoom) + Math.abs(floatY) > 0.0015;
   if (moving || settling) {
     rafId = requestAnimationFrame(tick);
   }
@@ -550,7 +741,7 @@ function rotate(x, y = 0) {
 
 function turn(x) {
   base = x;
-  rotate(base);
+  rotate(base, targetTilt);
   const back = Math.cos(base) < 0;
   reverseBtn.textContent = back ? 'View front' : 'View back';
   if (!renderer && activeItem) {
@@ -558,6 +749,52 @@ function turn(x) {
     fallback.style.scale = back ? '-1 1' : '1';
     fallback.alt = activeItem[1] + (back ? ' rear view' : ' front view');
   }
+}
+
+function setMood(mood) {
+  if (!MOODS[mood]) return;
+  currentMood = mood;
+  stage.dataset.mood = mood;
+  for (const btn of moodButtons) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.mood === mood));
+  }
+  drawStage();
+  redrawActiveCard();
+}
+
+function syncMotionButtons() {
+  if (showcaseBtn) showcaseBtn.setAttribute('aria-pressed', String(showcaseMode));
+  if (freezeBtn) freezeBtn.setAttribute('aria-pressed', String(freezeMode));
+  stage.classList.toggle('is-frozen', freezeMode);
+  stage.classList.toggle('is-showcasing', showcaseMode);
+}
+
+for (const btn of moodButtons) {
+  btn.onclick = () => setMood(btn.dataset.mood);
+}
+if (showcaseBtn) {
+  showcaseBtn.onclick = () => {
+    showcaseMode = !showcaseMode;
+    if (showcaseMode) freezeMode = false;
+    syncMotionButtons();
+    ensureLoop();
+  };
+}
+if (freezeBtn) {
+  freezeBtn.onclick = () => {
+    freezeMode = !freezeMode;
+    if (freezeMode) {
+      showcaseMode = false;
+      angVel = 0;
+      floatY = 0;
+      target = angle;
+      base = angle;
+      tilt = pitch;
+    }
+    syncMotionButtons();
+    drawStage();
+    ensureLoop();
+  };
 }
 
 function stagePointerToImageUV(clientX, clientY) {
@@ -601,8 +838,9 @@ if (zoomResetBtn) {
 stage.onpointerdown = e => {
   if (e.button !== 0 || e.target.closest('button, .fabric-pin, #stage-zoom-pill')) return;
   if (pinch) return;
+  angVel = 0;
   pointerStart = { id: e.pointerId, x: e.clientX, y: e.clientY, type: e.pointerType, moved: false };
-  drag = { id: e.pointerId, x: e.clientX, base };
+  drag = { id: e.pointerId, x: e.clientX, lastX: e.clientX, lastT: performance.now(), base };
   stage.setPointerCapture(e.pointerId);
   ensureLoop();
 };
@@ -628,6 +866,12 @@ stage.onpointermove = e => {
   }
 
   if (drag?.id === e.pointerId) {
+    const now = performance.now();
+    const dt = Math.max(0.004, (now - drag.lastT) / 1000);
+    const deltaAng = (e.clientX - drag.lastX) * Math.PI * 2 / stage.clientWidth;
+    angVel = Math.max(-6, Math.min(6, (deltaAng / dt) * 0.55));
+    drag.lastX = e.clientX;
+    drag.lastT = now;
     turn(drag.base + (e.clientX - drag.x) * Math.PI * 2 / stage.clientWidth);
     return;
   }
@@ -643,13 +887,15 @@ stage.onpointermove = e => {
         freeHover = false;
         if (!pinned) loupe.hidden = true;
       }
-      if (!still.matches) {
-        rotate(base + nx * 0.14, -ny * 0.05);
+      if (!still.matches && !freezeMode) {
+        targetTilt = -ny * 0.05;
+        rotate(base + nx * 0.14, targetTilt);
       }
       return;
     }
-    if (!still.matches) {
-      rotate(base + nx * 0.32, -ny * 0.09);
+    if (!still.matches && !freezeMode) {
+      targetTilt = -ny * 0.095;
+      rotate(base + nx * 0.34, targetTilt);
     }
   }
 };
@@ -657,19 +903,34 @@ stage.onpointermove = e => {
 function releaseDrag(e) {
   if (e && pointerStart?.id === e.pointerId && !pointerStart.moved && pointerStart.type === 'mouse' && !e.target?.closest?.('button, .fabric-pin, #stage-zoom-pill')) {
     zoomArmed = !zoomArmed;
+    angVel = 0;
     syncZoomUi();
+  }
+  if (drag && performance.now() - drag.lastT > 70) {
+    angVel = 0;
   }
   if (!e || pointerStart?.id === e.pointerId) pointerStart = null;
   drag = null;
+  ensureLoop();
 }
 stage.onpointerup = releaseDrag;
 stage.onlostpointercapture = releaseDrag;
 stage.onpointerleave = () => {
   hoveringStage = false;
   freeHover = false;
+  targetTilt = 0;
   if (!pinned) loupe.hidden = true;
-  if (!drag) rotate(base, 0);
+  if (!drag && !freezeMode) rotate(base, 0);
 };
+
+if (matchMedia('(pointer: coarse)').matches && 'DeviceOrientationEvent' in window && typeof DeviceOrientationEvent.requestPermission !== 'function') {
+  window.addEventListener('deviceorientation', e => {
+    if (still.matches || freezeMode || drag || e.gamma == null || e.beta == null) return;
+    devTiltX = Math.max(-0.14, Math.min(0.14, (e.gamma / 45) * 0.14));
+    devTiltY = Math.max(-0.06, Math.min(0.06, ((e.beta - 40) / 45) * 0.06));
+    ensureLoop();
+  }, { passive: true });
+}
 
 stage.addEventListener('wheel', e => {
   if (!zoomArmed) return;
@@ -693,6 +954,7 @@ stage.addEventListener('touchstart', e => {
   if (e.touches.length === 2) {
     e.preventDefault();
     drag = null;
+    angVel = 0;
     pointerStart = null;
     pinch = { startDist: Math.max(10, touchDist(e.touches)), startZoom: targetZoom };
   }
@@ -709,13 +971,23 @@ const endPinch = e => {
 stage.addEventListener('touchend', endPinch);
 stage.addEventListener('touchcancel', endPinch);
 
-reverseBtn.onclick = () => turn((Math.round(base / Math.PI) + 1) * Math.PI);
-document.querySelector('#left').onclick = () => turn(base - Math.PI / 4);
-document.querySelector('#right').onclick = () => turn(base + Math.PI / 4);
+reverseBtn.onclick = () => {
+  angVel = 0;
+  turn((Math.round(base / Math.PI) + 1) * Math.PI);
+};
+document.querySelector('#left').onclick = () => {
+  angVel = 0;
+  turn(base - Math.PI / 4);
+};
+document.querySelector('#right').onclick = () => {
+  angVel = 0;
+  turn(base + Math.PI / 4);
+};
 
 stage.onkeydown = e => {
   if (['ArrowRight', 'ArrowLeft'].includes(e.key)) {
     e.preventDefault();
+    angVel = 0;
     turn(base + (e.key === 'ArrowRight' ? 1 : -1) * Math.PI / 4);
   }
 };
@@ -740,22 +1012,23 @@ export function showModel(item) {
 
   document.querySelector('#stageName').textContent = name;
   document.querySelector('#stageType').textContent = type;
-  magnify.textContent = 'Macro zoom';
+  magnify.textContent = 'Fabric detail';
   reverseBtn.hidden = false;
   stage.dataset.viewMode = '360';
+  stage.dataset.mood = currentMood;
   stage.setAttribute('aria-label', 'Interactive 3D showcase. Drag horizontally or use arrow keys to rotate 360 degrees.');
 
-  base = 0; angle = 0; pitch = 0; target = 0; tilt = 0; floatY = 0;
+  base = 0; angle = 0; pitch = 0; target = 0; tilt = 0; targetTilt = 0; floatY = 0; angVel = 0;
   userZoom = 1; targetZoom = 1; zoomArmed = false; syncZoomUi();
   turn(0);
 
   document.querySelector('#view-note').textContent = accessory
-    ? 'Animated in 3D · Drag to rotate 360°, move cursor to aim the light, or use Macro zoom.'
+    ? 'Animated in 3D · Drag to rotate, move cursor to aim the studio light, or inspect Fabric detail.'
     : id === 'creative2'
       ? 'Drag 360° or click View back to see the black ribbon tied across the open back.'
       : item[5]
-        ? 'Real front and back photos · Drag 360°, aim the studio light, or use Macro zoom.'
-        : 'Drag to rotate 360°, move across the piece to aim the studio light, or click Macro zoom.';
+        ? 'Real front and back photos · Drag 360°, switch studio lighting, or inspect Fabric detail.'
+        : 'Drag to rotate, click garment then scroll to zoom, or try Showcase and Moods above.';
 
   frontPhoto = new Image();
   frontPhoto.src = url;
@@ -783,8 +1056,8 @@ export function showModel(item) {
   }
 }
 
-// Restore original live WebGL 3D model hover on desktop + tap/long-press on mobile wardrobe cards
-let cardCanvas, cardRenderer, hovered, hoverVersion = 0, cardRaf = 0;
+// Live WebGL 3D hover on desktop + tap/long-press on mobile wardrobe cards
+let cardCanvas, cardRenderer, hovered, hoverVersion = 0, cardRaf = 0, lastCardDraw = null;
 
 function ensureCardRenderer() {
   if (cardRenderer) return true;
@@ -794,6 +1067,17 @@ function ensureCardRenderer() {
   if (!context) return false;
   cardRenderer = createRenderer(cardCanvas, context);
   return true;
+}
+
+function redrawActiveCard() {
+  if (!hovered || !cardRenderer || cardCanvas?.parentElement !== hovered || !lastCardDraw) return;
+  cardRenderer.draw(lastCardDraw.ax, lastCardDraw.ay, 0, {
+    sx: lastCardDraw.sx,
+    sy: lastCardDraw.sy,
+    sStrength: lastCardDraw.sStrength,
+    phase: lastCardDraw.phase,
+    mood: currentMood,
+  });
 }
 
 function startTouchCardSpin(surface, item) {
@@ -819,7 +1103,8 @@ function startTouchCardSpin(surface, item) {
       surface.style.setProperty('--gx', (50 + nx * 40).toFixed(1) + '%');
       surface.style.setProperty('--gy', (46 - ny * 34).toFixed(1) + '%');
       surface.style.setProperty('--sx', (-nx * 14).toFixed(1) + 'px');
-      cardRenderer.draw(nx * 0.62, -ny * 0.12, 0, { sx: nx, sy: ny, sStrength: 1.15, phase: t * 0.7 });
+      lastCardDraw = { ax: nx * 0.62, ay: -ny * 0.12, sx: nx, sy: ny, sStrength: 1.15, phase: t * 0.7 };
+      cardRenderer.draw(lastCardDraw.ax, lastCardDraw.ay, 0, { ...lastCardDraw, mood: currentMood });
       cardRaf = requestAnimationFrame(step);
     };
     cardRaf = requestAnimationFrame(step);
@@ -854,7 +1139,8 @@ export function attachHover(surface, item) {
       if (token !== hoverVersion) return;
       cardRenderer.set(images[0], images[1], { accessory: isAccessoryItem(item) });
       surface.append(cardCanvas);
-      cardRenderer.draw(0, 0, 0, { sx: 0, sy: 0.1, sStrength: 0.85, phase: 0 });
+      lastCardDraw = { ax: 0, ay: 0, sx: 0, sy: 0.1, sStrength: 0.85, phase: 0 };
+      cardRenderer.draw(0, 0, 0, { ...lastCardDraw, mood: currentMood });
     }).catch(() => {});
   };
 
@@ -874,7 +1160,8 @@ export function attachHover(surface, item) {
     surface.style.setProperty('--gy', (48 - ny * 38).toFixed(1) + '%');
     surface.style.setProperty('--sx', (-nx * 14).toFixed(1) + 'px');
     if (cardCanvas?.parentElement !== surface) return;
-    cardRenderer.draw(nx * 0.62, -ny * 0.12, 0, { sx: nx, sy: ny, sStrength: 1.15, phase: 0 });
+    lastCardDraw = { ax: nx * 0.62, ay: -ny * 0.12, sx: nx, sy: ny, sStrength: 1.15, phase: 0 };
+    cardRenderer.draw(lastCardDraw.ax, lastCardDraw.ay, 0, { ...lastCardDraw, mood: currentMood });
   };
 
   const endTouch = e => {
@@ -911,6 +1198,7 @@ export function restoreStage() {
     hovered.style.setProperty('--sx', '0px');
   }
   hovered = null;
+  lastCardDraw = null;
   cardCanvas?.remove();
 }
 
@@ -926,7 +1214,6 @@ magnify.onclick = () => {
   freeHover = false;
   if (macroMode) {
     if (Math.cos(base) < 0) turn(0);
-    // Show first curated spot immediately so click/touch users see instant macro feedback.
     if (marks[0]) {
       const [label, u, v] = marks[0].data;
       showLoupeAt(u, v, label + ' · Move cursor to scan');

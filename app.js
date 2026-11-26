@@ -1,4 +1,4 @@
-import {showModel,attachHover,restoreStage} from './model.js?v=showcase-4';
+import {showModel,attachHover,restoreStage} from './model.js?v=showcase-5';
 const $=s=>document.querySelector(s);
 const items=await fetch('catalog.json').then(r=>r.json());
 let reserved=await fetch('availability').then(r=>r.json()),category='Barong',style='All styles',selected;

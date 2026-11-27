@@ -46,7 +46,7 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
 
 .studio-banner {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) minmax(0, 2fr);
+  grid-template-columns: minmax(max-content, .82fr) minmax(0, 2.35fr);
   align-items: center;
   gap: clamp(12px, 2.4vw, 38px);
   padding: clamp(28px, 5vw, 72px) 4.5vw;
@@ -92,17 +92,18 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
 
 .studio-plates {
   display: grid;
-  width: 86%;
+  width: 100%;
   justify-self: center;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
-  gap: clamp(8px, 1.1vw, 16px);
+  gap: clamp(4px, .8vw, 10px);
 }
 
-.studio-plates img {
+.studio-plates > img,
+.modern-plate img {
   display: block;
   width: 100%;
-  aspect-ratio: 1;
+  aspect-ratio: 4 / 5;
   object-fit: contain;
   mix-blend-mode: lighten;
 }
@@ -113,7 +114,7 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
 }
 
 .modern-plate img {
-  padding: 5%;
+  padding: 1%;
   filter: grayscale(1) sepia(.46) brightness(.9);
 }
 
@@ -186,16 +187,6 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
   mix-blend-mode: normal;
   filter: none;
   display: block;
-}
-.editorial-vignette {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 50% 42%, rgba(20, 19, 17, 0) 46%, rgba(20, 19, 17, .58) 80%, #141311 100%),
-    linear-gradient(180deg, rgba(20, 19, 17, .32) 0%, transparent 18%, transparent 74%, #141311 100%),
-    linear-gradient(90deg, rgba(20, 19, 17, .42) 0%, transparent 14%, transparent 86%, rgba(20, 19, 17, .42) 100%);
 }
 .editorial-index {
   position: absolute;

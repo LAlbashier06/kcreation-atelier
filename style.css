@@ -188,20 +188,6 @@ header .housemark{margin:0;text-decoration:none}.runway{position:relative}.runwa
   filter: none;
   display: block;
 }
-.editorial-index {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 3;
-  padding: 5px 8px;
-  border-radius: 3px;
-  border: 1px solid rgba(216, 184, 121, .44);
-  background: rgba(20, 19, 17, .74);
-  color: #e8cfa0;
-  font: 600 .66rem/1 var(--form-font);
-  letter-spacing: .16em;
-  pointer-events: none;
-}
 @media (hover: hover) and (pointer: fine) {
   .editorial-frame:hover,
   .editorial-frame.is-hovering {

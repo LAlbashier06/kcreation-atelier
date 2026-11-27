@@ -21,7 +21,8 @@ function doPost(e) {
     const subject = String(data.subject || '').trim();
     const htmlBody = String(data.html || '').trim();
     const textBody = String(data.text || '').trim() || 'Please view this email in an HTML-capable mail client.';
-    const senderName = String(data.senderName || 'KCreation Studio').trim();
+    const senderName = String(data.senderName || 'Kian Carlos Mata (KCreation)').trim();
+    const replyTo = String(data.replyTo || 'kianmata1301@gmail.com').trim();
 
     if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
       return jsonOut({ ok: false, error: 'Invalid recipient email address.' });
@@ -30,17 +31,20 @@ function doPost(e) {
       return jsonOut({ ok: false, error: 'Subject and HTML body are required.' });
     }
 
-    MailApp.sendEmail({
-      to: to,
-      subject: subject,
-      body: textBody,
+    GmailApp.sendEmail(to, subject, textBody, {
       htmlBody: htmlBody,
       name: senderName,
+      replyTo: replyTo,
     });
+
+    let remainingDailyQuota = null;
+    try {
+      remainingDailyQuota = MailApp.getRemainingDailyQuota();
+    } catch (_) {}
 
     return jsonOut({
       ok: true,
-      remainingDailyQuota: MailApp.getRemainingDailyQuota(),
+      remainingDailyQuota: remainingDailyQuota,
     });
   } catch (err) {
     return jsonOut({

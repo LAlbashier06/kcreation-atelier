@@ -580,6 +580,7 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
 async function sendAppsScriptEmail(env, { to, subject, html, text }) {
   if (!env.APPS_SCRIPT_URL) return { ok: false, status: 0, skipped: true, detail: 'APPS_SCRIPT_URL not set.' };
   if (!to) return { ok: false, status: 0, skipped: true, detail: 'No customer email provided.' };
+  const replyTo = (env.NOTIFY_EMAIL || 'kianmata1301@gmail.com').split(',').map(s => s.trim()).find(Boolean) || 'kianmata1301@gmail.com';
   const res = await fetch(env.APPS_SCRIPT_URL, {
     method: 'POST',
     redirect: 'follow',
@@ -590,7 +591,8 @@ async function sendAppsScriptEmail(env, { to, subject, html, text }) {
       subject,
       html,
       text,
-      senderName: 'KCreation Studio',
+      senderName: 'Kian Carlos Mata (KCreation)',
+      replyTo,
     }),
   });
   const detail = await res.text();
@@ -609,29 +611,28 @@ function buildCustomerEmail(catalog, origin, kind, id, row, eventType) {
   const accIds = isRental ? storedAccessories(catalog, row.accessoriesList || row.accessories, row.item) : [];
   const accNames = accIds.map(a => catalog.get(a)?.[1] ?? a);
   const statusUrl = `${origin}/?check=${encodeURIComponent(ref)}`;
-  const crestUrl = `${origin}/assets/kc-email-crest.png`;
   const firstName = String(row.name || 'Client').trim().split(/\s+/)[0] || 'Client';
 
   const copy = {
     received: {
-      pill: `REQUEST RECEIVED · ${ref}`,
-      subject: `KCreation Request Received (${ref}): ${pieceLabel}`,
+      badge: `Request received (${ref})`,
+      subject: `KCreation booking request received (${ref})`,
       intro: `Thank you for reaching out to KCreation. Your ${isRental ? 'rental' : 'makeup appointment'} request has been received, and Kian will review availability and confirm with you shortly.`,
     },
     confirmed: {
-      pill: `BOOKING CONFIRMED · ${ref}`,
-      subject: `KCreation Booking Confirmed (${ref}): ${pieceLabel}`,
-      intro: `Your ${isRental ? 'rental booking' : 'makeup appointment'} has been confirmed by Kian. Below are your studio booking details:`,
+      badge: `Booking confirmed (${ref})`,
+      subject: `KCreation booking confirmed (${ref})`,
+      intro: `Your ${isRental ? 'rental booking' : 'makeup appointment'} has been confirmed by Kian. Here is a summary of your studio schedule:`,
     },
     declined: {
-      pill: `REQUEST DECLINED · ${ref}`,
-      subject: `KCreation Booking Update (${ref}): ${pieceLabel}`,
-      intro: `Thank you for your interest in KCreation. Unfortunately, your ${isRental ? 'rental' : 'makeup'} request (${ref}) could not be accommodated for the requested schedule. Message us anytime to pick another piece or date.`,
+      badge: `Request update (${ref})`,
+      subject: `KCreation booking update (${ref})`,
+      intro: `Thank you for your interest in KCreation. Unfortunately, your ${isRental ? 'rental' : 'makeup'} request (${ref}) could not be accommodated for the requested dates or time. Feel free to reply to this email anytime to look at open dates.`,
     },
     cancelled: {
-      pill: `BOOKING CANCELLED · ${ref}`,
-      subject: `KCreation Booking Update (${ref}): ${pieceLabel}`,
-      intro: `Your ${isRental ? 'rental booking' : 'makeup appointment'} (${ref}) has been marked cancelled in our studio calendar. Message KCreation if you need any changes.`,
+      badge: `Booking cancelled (${ref})`,
+      subject: `KCreation booking update (${ref})`,
+      intro: `Your ${isRental ? 'rental booking' : 'makeup appointment'} (${ref}) has been marked cancelled in our studio calendar. Reply directly to this email if you would like to reschedule.`,
     },
   }[eventType];
 
@@ -639,38 +640,35 @@ function buildCustomerEmail(catalog, origin, kind, id, row, eventType) {
     ? `Pickup: ${row.start} | Return: ${row.end}${row.event ? ` | Event: ${row.event}` : ''}`
     : `Requested time (PHT): ${String(row.slot || '').replace('T', ' at ')}${row.until ? ` until ${String(row.until).slice(11)}` : ''}`;
 
-  const rentalPaymentLine = isRental && (eventType === 'received' || eventType === 'confirmed')
-    ? `<p style="margin:12px 0 0;padding:10px 12px;background:#fef5e4;border:1px solid #edd29a;border-radius:6px;font-size:13px;color:#3d2f14;"><strong>Rental reminder:</strong> A ₱500 down payment reserves your booking, plus a separate ₱1,000 refundable security deposit returned once items are brought back within 3 calendar days after your event.</p>`
+  const rentalReminderText = isRental && (eventType === 'received' || eventType === 'confirmed')
+    ? 'Rental reminder: A ₱500 down payment reserves your booking, plus a separate ₱1,000 refundable security deposit returned once items are brought back within 3 calendar days after your event.'
+    : '';
+  const rentalPaymentLine = rentalReminderText
+    ? `<p style="margin:14px 0 0;padding:10px 12px;background:#faf6ec;border-left:3px solid #d8b879;font-size:13px;color:#3d2f14;"><strong>Rental reminder:</strong> A ₱500 down payment reserves your booking, plus a separate ₱1,000 refundable security deposit returned once items are brought back within 3 calendar days after your event.</p>`
     : '';
 
   const html = `
-    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#181916;line-height:1.55;">
-      <div style="background:#181916;color:#f6f2e9;padding:22px 24px;border-radius:10px 10px 0 0;border-bottom:3px solid #d8b879;text-align:center;">
-        <div style="margin-bottom:8px;">
-          <img src="${escapeHtml(crestUrl)}" width="40" height="40" alt="KC" style="display:inline-block;vertical-align:middle;border-radius:50%;">
-        </div>
-        <div style="color:#d8b879;font-size:18px;font-weight:bold;letter-spacing:0.12em;">KC · KCREATION</div>
-        <div style="font-size:12px;color:#cfc7b4;margin-top:2px;">Fashion &amp; Rentals · Makeup by Kian Carlos Mata</div>
-        <div style="display:inline-block;margin-top:12px;padding:4px 12px;border:1px solid #d8b879;border-radius:999px;font-size:11px;font-weight:bold;letter-spacing:0.08em;color:#f4e7ce;background:#24251f;">${escapeHtml(copy.pill)}</div>
+    <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#181916;line-height:1.6;border-top:3px solid #d8b879;padding-top:16px;">
+      <div style="margin-bottom:14px;">
+        <span style="font-family:Georgia,serif;font-size:18px;font-weight:bold;color:#181916;letter-spacing:0.04em;">KC · KCreation</span>
+        <span style="display:block;font-size:12px;color:#6c6659;margin-top:2px;">${escapeHtml(copy.badge)}</span>
       </div>
-      <div style="border:1px solid #e4dfd3;border-top:0;padding:22px 24px;border-radius:0 0 10px 10px;background:#ffffff;">
-        <p style="margin:0 0 10px;">Hi ${escapeHtml(firstName)},</p>
-        <p style="margin:0 0 16px;color:#33322c;">${escapeHtml(copy.intro)}</p>
-        <div style="background:#faf8f4;border:1px solid #e4dfd3;border-radius:8px;padding:14px 16px;font-size:14px;">
-          <p style="margin:0 0 6px;"><strong>${isRental ? 'Piece' : 'Service'}:</strong> ${escapeHtml(pieceLabel)}</p>
-          ${accNames.length ? `<p style="margin:0 0 6px;"><strong>Accessories:</strong> ${escapeHtml(accNames.join(', '))}</p>` : ''}
-          <p style="margin:0 0 6px;"><strong>Schedule:</strong> ${escapeHtml(scheduleLine)}</p>
-          <p style="margin:0;"><strong>Reference:</strong> ${escapeHtml(ref)}</p>
-        </div>
-        ${rentalPaymentLine}
-        <div style="text-align:center;margin-top:20px;">
-          <a href="${escapeHtml(statusUrl)}" style="display:inline-block;padding:11px 22px;background:#181916;color:#d8b879;text-decoration:none;border-radius:999px;font-weight:bold;font-size:14px;border:1px solid #d8b879;">Check Live Booking Status</a>
-        </div>
-        <p style="margin:18px 0 0;font-size:12px;color:#6c6659;text-align:center;">Questions? Reply directly to this email or message KCreation on Messenger.</p>
+      <p style="margin:0 0 10px;font-size:15px;">Hi ${escapeHtml(firstName)},</p>
+      <p style="margin:0 0 14px;font-size:14px;color:#2c2b26;">${escapeHtml(copy.intro)}</p>
+      <div style="background:#faf8f4;border:1px solid #e4dfd3;border-radius:6px;padding:12px 15px;font-size:14px;">
+        <p style="margin:0 0 5px;"><strong>${isRental ? 'Piece' : 'Service'}:</strong> ${escapeHtml(pieceLabel)}</p>
+        ${accNames.length ? `<p style="margin:0 0 5px;"><strong>Accessories:</strong> ${escapeHtml(accNames.join(', '))}</p>` : ''}
+        <p style="margin:0 0 5px;"><strong>Schedule:</strong> ${escapeHtml(scheduleLine)}</p>
+        <p style="margin:0;"><strong>Reference:</strong> ${escapeHtml(ref)}</p>
       </div>
+      ${rentalPaymentLine}
+      <p style="margin:16px 0 0;font-size:14px;color:#2c2b26;">You can check your live booking status anytime here: <a href="${escapeHtml(statusUrl)}" style="color:#7d5c1c;font-weight:bold;text-decoration:underline;">Check booking status (${escapeHtml(ref)})</a></p>
+      <p style="margin:18px 0 0;font-size:13px;color:#555147;">Best regards,<br>Kian Carlos Mata<br>KCreation Studio</p>
     </div>`;
 
   const text = [
+    `KC · KCreation — ${copy.badge}`,
+    '',
     `Hi ${firstName},`,
     '',
     copy.intro,
@@ -679,9 +677,15 @@ function buildCustomerEmail(catalog, origin, kind, id, row, eventType) {
     accNames.length ? `Accessories: ${accNames.join(', ')}` : '',
     `Schedule: ${scheduleLine}`,
     `Reference: ${ref}`,
+    rentalReminderText ? '' : '',
+    rentalReminderText,
     '',
-    `Check live status: ${statusUrl}`,
-  ].filter(Boolean).join('\n');
+    `Check live booking status: ${statusUrl}`,
+    '',
+    'Best regards,',
+    'Kian Carlos Mata',
+    'KCreation Studio',
+  ].filter((line, idx, arr) => !(line === '' && (arr[idx - 1] === '' || idx === 0))).join('\n');
 
   return { subject: copy.subject, html, text };
 }

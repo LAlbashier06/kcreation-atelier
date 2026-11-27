@@ -59,3 +59,12 @@ function jsonOut(payload) {
     .createTextOutput(JSON.stringify(payload))
     .setMimeType(ContentService.MimeType.JSON);
 }
+
+function authorizeGmail() {
+  const me = Session.getActiveUser().getEmail();
+  GmailApp.sendEmail(
+    me,
+    'KCreation Gmail Authorization Test',
+    'Your KCreation Apps Script GmailApp sender is now authorized and ready.'
+  );
+}

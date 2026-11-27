@@ -20,4 +20,4 @@ This folder holds the Google Apps Script Web App (`Code.gs`) that sends clean tr
 
 ## Updating `Code.gs` Later
 
-If you ever update `Code.gs` in the future: open the project in Google Apps Script, paste the updated code and press **Ctrl+S**, then click **Deploy -> Manage deployments**, click the pencil icon on your active Web app deployment, choose **New version**, and click **Deploy** (authorize any updated Gmail permission if prompted). The Web app URL stays identical so Cloudflare does not need changes.
+If you ever update `Code.gs` in the future: open the project in Google Apps Script, paste the updated code and press **Ctrl+S**. To authorize any newly added Gmail permissions immediately, select **`authorizeGmail`** in the function dropdown at the top of the editor and click **Run -> Review permissions -> Allow** once. Then click **Deploy -> Manage deployments**, click the pencil icon on your active Web app deployment, choose **New version**, and click **Deploy**. The Web app URL stays identical so Cloudflare does not need changes.

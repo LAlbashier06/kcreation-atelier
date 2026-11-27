@@ -1,7 +1,9 @@
-import {showModel,attachHover,restoreStage} from './model.js?v=showcase-4';
+import {showModel,attachHover,restoreStage} from './model.js?v=showcase-8';
+const thumbById=id=>id.startsWith('acc')?'assets/'+id+'-form.webp':'assets/models/'+id+'/01_front.webp';
+const outfitAngle=(id,angle)=>'assets/models/'+id+'/'+angle+'.webp';
 const $=s=>document.querySelector(s);
 const items=await fetch('catalog.json').then(r=>r.json());
-let reserved=await fetch('availability').then(r=>r.json()),category='Barong',style='All styles',selected;
+let reserved=[],category='Barong',style='All styles',selected;
 const categories=['Barong','Formal Wear','Statement & Creative Wear','Accessories'];
 const collectionMeta=[
   {value:'Barong',label:'All Barongs',thumb:'classic1'},
@@ -25,7 +27,7 @@ if(rail){
     tab.role='tab';
     tab.dataset.value=meta.value;
     tab.innerHTML='<span class="rail-thumb"><img loading="lazy" alt=""></span><span class="rail-label"></span><span class="rail-count"></span>';
-    tab.querySelector('img').src='assets/'+meta.thumb+'-form.webp';
+    tab.querySelector('img').src=thumbById(meta.thumb);
     tab.querySelector('.rail-label').textContent=meta.label;
     tab.querySelector('.rail-count').textContent=String(countFor(meta.value));
     tab.onclick=()=>choose(meta.value);
@@ -125,17 +127,17 @@ let current=items.find(item=>item[0]==='classic1');
 function collectionItems(){
   return items.filter(item=>category==='Barong'?item[2].endsWith('Barong')&&(style==='All styles'||item[2]===style):item[2]===category);
 }
-function display(item){
-  current=item;restoreStage();showModel(item);
+function display(item,dir=0){
+  current=item;restoreStage();showModel(item,{dir});
 }
 function choose(value){
   const barongStyle=value==='Modern Barong'||value==='Classic Barong';
   category=barongStyle?'Barong':value;style=barongStyle?value:'All styles';
-  display(collectionItems()[0]);render(true);
+  display(collectionItems()[0],1);render(true);
 }
 for(const [id,step] of [['prev-look',-1],['next-look',1]]){
   document.getElementById(id).onclick=()=>{
-    const pieces=collectionItems();display(pieces[(pieces.indexOf(current)+step+pieces.length)%pieces.length]);
+    const pieces=collectionItems();display(pieces[(pieces.indexOf(current)+step+pieces.length)%pieces.length],step);
   };
 }
 $('#collection-choice').onchange=e=>choose(e.target.value);
@@ -143,18 +145,74 @@ buttons($('#filters'),categories,category,choose);
 function createCard(item){
   const [id,name,type,size,desc]=item,card=document.createElement('article');card.className='card';
   const accessory=type==='Accessories';
-  card.innerHTML='<div class="surface"><span class="card-light" aria-hidden="true"></span><span class="card-shadow" aria-hidden="true"></span><img loading="lazy"></div><small></small><h3></h3><details class="fabric-notes"><summary></summary><p class="desc"></p></details><p class="meta"></p><p class="avail"></p><div class="links"><button type="button" class="card-btn card-btn--3d"><svg class="card-btn-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="9" cy="9" rx="7" ry="3.2"/><path d="M9 2a7 7 0 0 1 0 14"/><path d="M6.8 11.4 9 12.2l-.4-2.1"/></svg><span>View in 3D</span></button><button type="button" class="card-btn card-btn--photos"><svg class="card-btn-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="11" rx="1.5"/><circle cx="6.5" cy="7.5" r="1.2"/><path d="m15.5 11.8-3.4-3.3-4.6 4.5"/></svg><span>Photos</span></button><button type="button" class="card-btn card-btn--rent"><span class="rent-label">RENT</span><svg class="rent-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4"/></svg></button></div>';
+  card.innerHTML='<div class="surface"><span class="card-light" aria-hidden="true"></span><span class="card-shadow" aria-hidden="true"></span><img loading="lazy"></div><small></small><h3></h3><details class="fabric-notes"><summary></summary><p class="desc"></p></details><p class="meta"></p><p class="avail"></p><div class="links"><button type="button" class="card-btn card-btn--3d"><svg class="card-btn-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="9" cy="9" rx="7" ry="3.2"/><path d="M9 2a7 7 0 0 1 0 14"/><path d="M6.8 11.4 9 12.2l-.4-2.1"/></svg><span>View in 3D</span></button><button type="button" class="card-btn card-btn--photos"><svg class="card-btn-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="11" rx="1.5"/><circle cx="6.5" cy="7.5" r="1.2"/><path d="m15.5 11.8-3.4-3.3-4.6 4.5"/></svg><span>Photos</span></button><button type="button" class="card-btn card-btn--rent"><span class="rent-label">RENT</span><svg class="rent-arrow rent-fleur" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.4C13.9 4 14.9 6.6 14.5 9.6C14.2 11.7 13.5 13.4 13.1 14.9H10.9C10.5 13.4 9.8 11.7 9.5 9.6C9.1 6.6 10.1 4 12 1.4ZM13.3 14.8C13.9 11.2 15.8 7.5 18.7 7.4C20.5 7.3 21.7 8.7 21.4 10.5C21.1 12.2 19.6 13.1 18.2 12.7C17.4 12.5 17 11.8 17.3 11.1C17.6 10.5 18.4 10.6 18.6 11.1C19.3 11.1 19.6 10.3 19.3 9.7C18.9 9 17.8 9.1 17 10.1C15.9 11.4 15.2 13.1 14.7 14.8ZM10.7 14.8C10.1 11.2 8.2 7.5 5.3 7.4C3.5 7.3 2.3 8.7 2.6 10.5C2.9 12.2 4.4 13.1 5.8 12.7C6.6 12.5 7 11.8 6.7 11.1C6.4 10.5 5.6 10.6 5.4 11.1C4.7 11.1 4.4 10.3 4.7 9.7C5.1 9 6.2 9.1 7 10.1C8.1 11.4 8.8 13.1 9.3 14.8ZM10.9 16.5H13.1C13.4 18.8 13.1 20.9 12 22.6C10.9 20.9 10.6 18.8 10.9 16.5ZM9.6 16.5H10.7C10.4 18.6 9.3 20.4 7.4 20.8C6.6 20.9 6.2 20.2 6.6 19.6C7.7 19.3 8.9 18.1 9.6 16.5ZM14.4 16.5H13.3C13.6 18.6 14.7 20.4 16.6 20.8C17.4 20.9 17.8 20.2 17.4 19.6C16.3 19.3 15.1 18.1 14.4 16.5Z"/><rect x="6.8" y="14.7" width="10.4" height="1.8" rx="0.9"/></svg></button></div>';
   const price=itemPrice(item);
   const sizeLabel=size==='One size'?size:'Size '+size;
-  const q=s=>card.querySelector(s);q('img').src='assets/'+id+'-form.webp';q('img').alt=name;q('small').textContent=type;q('h3').textContent=name;q('summary').textContent=accessory?'Piece details':'Garment details';q('.desc').textContent=desc;q('.meta').textContent=sizeLabel+' · '+(price?peso(price):'Price on request');card.dataset.item=id;updateAvailability(card);
-  attachHover(q('.surface'),item);
+  const q=s=>card.querySelector(s);const surface=q('.surface'),cardImg=q('img');cardImg.decoding='async';if('fetchPriority' in cardImg)cardImg.fetchPriority='low';cardImg.src=thumbById(id);cardImg.alt=name;q('small').textContent=type;q('h3').textContent=name;q('summary').textContent=accessory?'Piece details':'Garment details';q('.desc').textContent=desc;q('.meta').textContent=sizeLabel+' · '+(price?peso(price):'Price on request');card.dataset.item=id;updateAvailability(card);
+  attachHover(surface,item);
   const [model,photos,rent]=card.querySelectorAll('button');
   model.onclick=()=>{
     if(accessory&&category!=='Accessories'){category='Accessories';style='All styles';render()}
-    display(item);$('#stage').scrollIntoView({block:'center'});$('#stage').focus({preventScroll:true});
+    display(item,1);$('#stage').scrollIntoView({block:'center'});$('#stage').focus({preventScroll:true});
   };
-  photos.onclick=()=>{ $('#photoName').textContent=name;$('#photos').replaceChildren();
-    for(const [i,key] of [id,item[5]].filter(Boolean).entries()){const fig=document.createElement('figure'),im=new Image(),caption=document.createElement('figcaption');im.src='assets/'+key+'.webp';im.alt=name+' - '+(i?'back':'front');caption.textContent=i?'Back view':'Front view';fig.append(im,caption);$('#photos').append(fig)}$('#detail').showModal()};
+  const openPhotos=()=>{
+    $('#photoName').textContent=name;
+    const grid=$('#photos');
+    grid.replaceChildren();
+    grid.classList.add('photos-4up');
+    const shots=[];
+    if(accessory){
+      grid.classList.add('photos-3up');
+      shots.push(
+        ['assets/'+id+'.webp','Original photo',true],
+        [outfitAngle(id,'01_front'),'Studio front',false],
+        [outfitAngle(id,'03_back'),'Studio back',false],
+      );
+    }else{
+      grid.classList.remove('photos-3up');
+      shots.push(['assets/'+id+'.webp','Original photo',true]);
+      if(item[5])shots.push(['assets/'+item[5]+'.webp','Original back',true]);
+      shots.push(
+        [outfitAngle(id,'01_front'),'Studio front',false],
+        [outfitAngle(id,'02_left34'),'Studio 3/4 Left',false],
+        [outfitAngle(id,'03_back'),'Studio back',false],
+        [outfitAngle(id,'04_right34'),'Studio 3/4 Right',false],
+      );
+    }
+    for(const [src,label,isOriginal] of shots){
+      const fig=document.createElement('figure');
+      fig.className='photo-card'+(isOriginal?' photo-card--original':'');
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.className='photo-zoom-trigger';
+      btn.setAttribute('aria-label',`View ${name} — ${label}`);
+      const im=new Image();
+      im.src=src;im.alt=name+' - '+label;im.decoding='async';
+      btn.append(im);
+      btn.onclick=()=>openPhotoZoom(src,name,label);
+      const caption=document.createElement('figcaption');
+      caption.textContent=label;
+      fig.append(btn,caption);
+      grid.append(fig);
+    }
+    $('#detail').showModal();
+  };
+  photos.onclick=openPhotos;
+  surface.setAttribute('role','button');
+  surface.tabIndex=0;
+  surface.setAttribute('aria-label','View photos of '+name);
+  surface.onclick=()=>{
+    if(Date.now()<Number(surface.dataset.skipClickUntil||0))return;
+    restoreStage();
+    openPhotos();
+  };
+  surface.onkeydown=e=>{
+    if(e.key==='Enter'||e.key===' '){
+      e.preventDefault();
+      restoreStage();
+      openPhotos();
+    }
+  };
   rent.onclick=()=>openBooking(item);
   return card;
 }
@@ -249,7 +307,7 @@ function renderAccessoryPicker(){
       tone=start&&end&&start<=end?'open':'reserved';
     }
     const thumb=document.createElement('span');thumb.className='acc-tile-thumb';
-    const img=document.createElement('img');img.src='assets/'+accId+'-form.webp';img.alt='';img.decoding='async';
+    const img=document.createElement('img');img.src=thumbById(accId);img.alt='';img.decoding='async';
     thumb.append(img);
     const copy=document.createElement('span');copy.className='acc-tile-copy';
     const nameEl=document.createElement('span');nameEl.className='acc-tile-name';nameEl.textContent=accName;
@@ -499,7 +557,7 @@ function openBooking(item){
   selected=item;
   selectedAccessories.clear();
   const f=$('#booking');f.reset();$('#rentBadge').textContent='Rental request';$('#rentName').textContent=item[1];
-  const thumb=$('#rentThumb');if(thumb){thumb.src='assets/'+item[0]+'-form.webp';thumb.alt=item[1]}
+  const thumb=$('#rentThumb');if(thumb){thumb.src=thumbById(item[0]);thumb.alt=item[1]}
   const submeta=$('#rentSubmeta');if(submeta){const sz=item[3]==='One size'?item[3]:'Size '+item[3];submeta.textContent=item[2]+' · '+sz}
   const pill=$('#summary-status');pill.textContent='Before approval: Rental Request Received';pill.dataset.state='draft';
   f.size.replaceChildren(new Option(item[3],item[3]));
@@ -686,6 +744,19 @@ $('#status-form')?.addEventListener('submit',async e=>{
 const checkParam=new URLSearchParams(location.search).get('check');
 if(checkParam){requestAnimationFrame(()=>openStatusDialog(checkParam))}
 document.querySelectorAll('dialog .close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+const photoZoomDlg=$('#photo-zoom-dialog'),photoZoomImg=$('#photo-zoom-img');
+function openPhotoZoom(src,title,label){
+  if(!photoZoomDlg||!photoZoomImg)return;
+  $('#photo-zoom-title').textContent=title;
+  $('#photo-zoom-caption').textContent=label;
+  photoZoomImg.src=src;
+  photoZoomImg.alt=title+' - '+label;
+  photoZoomDlg.showModal();
+}
+if(photoZoomDlg){
+  photoZoomDlg.addEventListener('click',e=>{if(e.target===photoZoomDlg)photoZoomDlg.close()});
+}
+const FILM_ORDER=[1,5,2,6,3,7,4,8,9,10];
 const comparison=$('#comparison'),wipe=$('#wipe');
 function split(value){
   comparison.style.setProperty('--split',value+'%');
@@ -709,15 +780,46 @@ wipe.onpointerup=e=>{
   pointerStart=null;
 };
 wipe.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();playLook()}};
-function film(n){mode(true);const num=String(n).padStart(2,'0'),v=$('#player');v.pause();v.poster='assets/film'+n+'.jpg';v.src='assets/film'+n+'.mp4';$('#filmTitle').textContent='Makeup film '+num;
-  $('#before-frame').src='assets/film'+n+'-before.jpg';$('#after-frame').src='assets/film'+n+'-after.jpg';
+function film(slot){
+  const idx=Math.max(0,Math.min(FILM_ORDER.length-1,(Number(slot)||1)-1));
+  const fileNum=FILM_ORDER[idx];
+  const num=String(idx+1).padStart(2,'0'),v=$('#player');
+  mode(true);v.pause();v.poster='assets/film'+fileNum+'.jpg';v.src='assets/film'+fileNum+'.mp4';
+  $('#filmTitle').textContent='Makeup reel '+num;
+  $('#before-frame').src='assets/film'+fileNum+'-before.jpg';$('#after-frame').src='assets/film'+fileNum+'-after.jpg';
   wipe.value=50;split(50);
-  buttons($('#playlist'),Array.from({length:10},(_,i)=>String(i+1).padStart(2,'0')),num,x=>film(Number(x)));
-  for(const b of $('#playlist').children){
-    const thumbnail=new Image();thumbnail.decoding='async';thumbnail.alt='';thumbnail.src='assets/film'+Number(b.textContent)+'.jpg';
-    b.setAttribute('aria-label','Makeup film '+b.textContent);b.prepend(thumbnail);
-  }
+  buttons($('#playlist'),FILM_ORDER.map((_,i)=>String(i+1).padStart(2,'0')),num,x=>film(Number(x)));
+  [...$('#playlist').children].forEach((b,pos)=>{
+    const fNum=FILM_ORDER[pos];
+    const thumbnail=new Image();thumbnail.decoding='async';thumbnail.alt='';thumbnail.src='assets/film'+fNum+'.jpg';
+    b.setAttribute('aria-label','Makeup reel '+b.textContent);b.prepend(thumbnail);
+  });
 }
+let filmReady=false;
+const galleryEl=$('#makeup-gallery');
+function onFilmScroll(){
+  if(filmReady||!galleryEl)return;
+  if(galleryEl.getBoundingClientRect().top<window.innerHeight+500)initFilm();
+}
+function initFilm(){
+  if(filmReady)return;
+  filmReady=true;
+  window.removeEventListener('scroll',onFilmScroll);
+  film(1);
+}
+if(galleryEl&&'IntersectionObserver' in window){
+  const filmObserver=new IntersectionObserver(entries=>{
+    if(entries.some(entry=>entry.isIntersecting)){
+      initFilm();
+      filmObserver.disconnect();
+    }
+  },{rootMargin:'400px 0px'});
+  filmObserver.observe(galleryEl);
+  window.addEventListener('scroll',onFilmScroll,{passive:true});
+}else{
+  initFilm();
+}
+document.querySelectorAll('a[href="#films"], a[href="#makeup-gallery"]').forEach(link=>link.addEventListener('click',initFilm));
 function updateAvailability(card){
   const badge=card.querySelector('.avail');
   const st=currentStatus(card.dataset.item);
@@ -766,8 +868,8 @@ function showReservedDates(){
   }
 }
 let refreshing=false;
-async function refreshAvailability(){
-  if(document.hidden||refreshing)return;
+async function refreshAvailability(force=false){
+  if((!force&&document.hidden)||refreshing)return;
   refreshing=true;
   try{
     const response=await fetch('availability',{cache:'no-store'});
@@ -779,6 +881,29 @@ async function refreshAvailability(){
     // Keep the last availability until the server responds again.
   } finally {refreshing=false}
 }
-window.addEventListener('focus',refreshAvailability);
-setInterval(refreshAvailability,4000);
-display(current);render();film(1);
+window.addEventListener('focus',()=>refreshAvailability());
+setInterval(()=>refreshAvailability(),4000);
+if(matchMedia('(hover:hover) and (pointer:fine)').matches&&!matchMedia('(prefers-reduced-motion:reduce)').matches){
+  document.querySelectorAll('.editorial-frame, #plan-your-look figure').forEach(el=>{
+    const isSpread=el.classList.contains('editorial-frame');
+    el.addEventListener('pointermove',e=>{
+      if(e.pointerType!=='mouse')return;
+      const r=el.getBoundingClientRect();
+      const nx=((e.clientX-r.left)/r.width-0.5)*2;
+      const ny=((e.clientY-r.top)/r.height-0.5)*2;
+      el.classList.add('is-hovering');
+      el.style.setProperty('--rx',(-ny*(isSpread?4:3)).toFixed(2)+'deg');
+      el.style.setProperty('--ry',(nx*(isSpread?4.5:3.5)).toFixed(2)+'deg');
+      el.style.setProperty('--gx',(50+nx*42).toFixed(1)+'%');
+      el.style.setProperty('--gy',(50+ny*42).toFixed(1)+'%');
+    });
+    el.addEventListener('pointerleave',()=>{
+      el.classList.remove('is-hovering');
+      el.style.removeProperty('--rx');
+      el.style.removeProperty('--ry');
+      el.style.removeProperty('--gx');
+      el.style.removeProperty('--gy');
+    });
+  });
+}
+display(current);render();refreshAvailability(true);

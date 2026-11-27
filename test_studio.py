@@ -161,6 +161,17 @@ class CalendarTest(unittest.TestCase):
             self.assertEqual(res.headers.get_content_type(), 'image/png')
             self.assertGreater(len(res.read()), 1000)
 
+        with urllib.request.urlopen(base + '/assets/models/classic1/01_front.webp') as res:
+            self.assertEqual(res.status, 200)
+            self.assertIn('max-age=', res.headers.get('Cache-Control', ''))
+            self.assertGreater(len(res.read()), 1000)
+
+        for angle in ('01_front.webp', '03_back.webp'):
+            with urllib.request.urlopen(base + f'/assets/models/acc1/{angle}') as res:
+                self.assertEqual(res.status, 200)
+                self.assertIn('max-age=', res.headers.get('Cache-Control', ''))
+                self.assertGreater(len(res.read()), 1000)
+
         day = lambda n: (self.day+timedelta(days=n)).isoformat()
         req = urllib.request.Request(
             base + '/request',
@@ -196,7 +207,28 @@ class CalendarTest(unittest.TestCase):
             self.assertEqual(studio.CATALOG[acc_id][2], 'Accessories')
             self.assertEqual(studio.CATALOG[acc_id][3], 'One size')
             for suffix in ('.webp', '-form.webp', '-reverse.webp'):
-                self.assertTrue((studio.ROOT / 'assets' / f'{acc_id}{suffix}').is_file(), f'Missing {acc_id}{suffix}')
+                self.assertTrue((studio.ROOT / 'assets' / f'{acc_id}{suffix}').is_file(),
+                                f'Missing original accessory asset: {acc_id}{suffix}')
+            for angle_file in ('01_front.webp', '03_back.webp'):
+                self.assertTrue((studio.ROOT / 'assets' / 'models' / acc_id / angle_file).is_file(),
+                                f'Missing accessory gallery angle: models/{acc_id}/{angle_file}')
+            for unused_angle in ('02_left34.webp', '04_right34.webp'):
+                self.assertFalse((studio.ROOT / 'assets' / 'models' / acc_id / unused_angle).exists(),
+                                 f'Accessory 3/4 frame should not exist: models/{acc_id}/{unused_angle}')
+        for item_id, row in studio.CATALOG.items():
+            if row[2] == 'Accessories':
+                continue
+            self.assertTrue((studio.ROOT / 'assets' / f'{item_id}.webp').is_file(),
+                            f'Missing original outfit photo: {item_id}.webp')
+            if len(row) > 5 and row[5]:
+                self.assertTrue((studio.ROOT / 'assets' / f'{row[5]}.webp').is_file(),
+                                f'Missing original back photo: {row[5]}.webp')
+            for angle_file in ('01_front.webp', '02_left34.webp', '03_back.webp', '04_right34.webp'):
+                self.assertTrue((studio.ROOT / 'assets' / 'models' / item_id / angle_file).is_file(),
+                                f'Missing models/{item_id}/{angle_file}')
+            for suffix in ('-form.webp', '-reverse.webp'):
+                self.assertFalse((studio.ROOT / 'assets' / f'{item_id}{suffix}').exists(),
+                                 f'Legacy outfit cutout still present: {item_id}{suffix}')
         booking_id = self.request(item='acc5', size='One size', event='')
         studio.confirm(booking_id)
         self.assertEqual(studio.availability()[0]['item'], 'acc5')

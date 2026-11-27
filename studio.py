@@ -562,9 +562,16 @@ def owner_records():
 
 class Site(SimpleHTTPRequestHandler):
     def __init__(self,*args,**kwargs):
+        self._cache_set = False
         super().__init__(*args,directory=str(ROOT),**kwargs)
+    def end_headers(self):
+        if not getattr(self, '_cache_set', False) and urlsplit(getattr(self, 'path', '')).path.startswith('/assets/'):
+            self.send_header('Cache-Control', 'public, max-age=3600')
+            self._cache_set = True
+        super().end_headers()
     def reply(self,status,data):
         body=json.dumps(data).encode()
+        self._cache_set = True
         self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Cache-Control','no-store')
         self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
     def has_owner_key(self):
@@ -591,7 +598,7 @@ class Site(SimpleHTTPRequestHandler):
         elif path=='/owner':
             self.path = '/owner.html'
             super().do_GET()
-        elif path in ('/','/index.html','/style.css','/model.js','/app.js','/catalog.json','/owner.js','/owner.css') or re.fullmatch(r'/assets/[A-Za-z0-9-]+\.(webp|jpg|png|mp4)',path):
+        elif path in ('/','/index.html','/style.css','/model.js','/app.js','/catalog.json','/owner.js','/owner.css') or re.fullmatch(r'/assets/[A-Za-z0-9-]+\.(webp|jpg|png|mp4)',path) or re.fullmatch(r'/assets/models/[a-z0-9]+/[0-9a-z_]+\.webp',path):
             if path.endswith('.mp4') and self.headers.get('Range'):
                 p=ROOT/path.lstrip('/');match=re.fullmatch(r'bytes=(\d+)-(\d*)',self.headers['Range'])
                 if not p.is_file(): return self.send_error(404)
@@ -670,6 +677,10 @@ class Site(SimpleHTTPRequestHandler):
         return {'message':{2:'Rental marked returned.', -1:'Booking cancelled.', -2:'Request declined.'}[status]}
 
 
+class AtelierServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--confirm',type=int);parser.add_argument('--list',action='store_true');parser.add_argument('--open',action='store_true');parser.add_argument('--port',type=int,default=4197)
     parser.add_argument('--confirm-makeup',type=int)
@@ -683,7 +694,7 @@ if __name__=='__main__':
             for r in db.execute('SELECT * FROM requests ORDER BY id DESC'):print('Rental',dict(r))
             for r in db.execute('SELECT * FROM appointments ORDER BY id DESC'):print('Makeup',dict(r))
     else:
-        server=ThreadingHTTPServer(('127.0.0.1',args.port),Site);url=f'http://127.0.0.1:{server.server_port}/'
+        server=AtelierServer(('127.0.0.1',args.port),Site);url=f'http://127.0.0.1:{server.server_port}/'
         print(url,flush=True)
         if args.open:
             def open_preview():

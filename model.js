@@ -5,35 +5,54 @@ const fallback = document.querySelector('#fallback');
 const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
+const minimalFx = new URLSearchParams(location.search).get('fx') === 'minimal';
+export const STAGE_FX = {
+  pedestal: true,
+  orbitalArc: true,
+  idleBreath: !minimalFx,
+  runwayReveal: !minimalFx,
+};
+if (minimalFx) stage.dataset.fx = 'minimal';
+
 let base = 0, drag = null, hoveringStage = false;
 let renderer, angle = 0, pitch = 0, target = 0, tilt = 0, version = 0;
-let rafId = 0, floatY = 0;
+let rafId = 0, floatY = 0, revealTimer = 0, hasShownInitial = false;
 let spotX = 0, spotY = -0.15, spotTargetX = 0, spotTargetY = -0.15, spotActive = 0;
 let macroMode = false, freeHover = false;
 let userZoom = 1, targetZoom = 1, zoomArmed = false, pinch = null, pointerStart = null;
 
 const isAccessoryItem = item => item?.[2] === 'Accessories';
+const imageCache = new Map();
+const formCache = new Map();
 
-// Coordinates are normalized to the cropped piece photograph used as the mesh texture.
+function formUrls(item) {
+  const id = item[0];
+  if (isAccessoryItem(item)) {
+    return ['assets/' + id + '-form.webp', 'assets/' + id + '-reverse.webp'];
+  }
+  return ['assets/models/' + id + '/01_front.webp', 'assets/models/' + id + '/03_back.webp'];
+}
+
+// Calibrated to each piece's front mesh image (outfits use new 01_front.webp; accessories use original acc*-form.webp).
 const features = {
-  modern8: [['Branch embroidery', .48, .19], ['Trouser pleats', .56, .57], ['Sleeve drape', .8, .3]],
-  modern1: [['High neckline', .49, .095], ['Cape drape', .32, .78], ['Waist opening', .49, .315]],
-  modern4: [['Cropped hem', .48, .25], ['Draped waist', .52, .47], ['Cape sleeve', .27, .49]],
-  modern5: [['Stand collar', .49, .11], ['Tonal brocade', .53, .39], ['Sleeve cuff', .925, .886]],
-  modern6: [['Cropped bodice', .49, .19], ['Side panel', .76, .54], ['Waist pleats', .49, .4]],
-  modern7: [['Embroidered bodice', .48, .21], ['Trouser pleats', .48, .54], ['Long sleeve', .83, .37]],
-  modern9: [['Shoulder motif', .28, .085], ['Pleated waist', .51, .44], ['Bodice hem', .52, .32]],
-  classic1: [['Gold floral embroidery', .59, .44], ['Pointed collar', .45, .11], ['Sleeve cuff', .925, .803]],
-  classic2: [['Floral stitching', .51, .42], ['Collar', .48, .12], ['Front opening', .51, .61]],
-  classic3: [['Embroidered panel', .56, .42], ['Placket', .53, .25], ['Pointed collar', .53, .1]],
-  classic4: [['Front piping', .44, .42], ['Collar edge', .52, .12], ['Embroidered panel', .58, .47]],
-  classic5: [['Black plume motif', .52, .57], ['Upper plume', .61, .22], ['Collar edge', .52, .11]],
-  formal1: [['Lapel trim', .33, .28], ['Jacket front', .49, .60], ['Shoulder trim', .73, .097]],
-  formal2: [['Silver lapel', .32, .26], ['Gathered front', .50, .59], ['Lapel edge', .77, .21]],
-  formal4: [['Green shoulder panel', .68, .16], ['Argyle pattern', .50, .56], ['Lapel edge', .61, .23]],
-  formal5: [['Gold braid', .54, .54], ['Upper trim', .64, .28], ['Lower braid', .6, .7]],
-  creative1: [['Denim paneling', .42, .29], ['Diamond patchwork', .52, .73], ['Cropped hem', .39, .455]],
-  creative2: [['Sculpted chest', .38, .29], ['Silver relief', .55, .68], ['Waist contour', .27, .71]],
+  modern8: [['Branch embroidery', .48, .21], ['Cape sleeve', .22, .35], ['Pleated trousers', .55, .58]],
+  modern1: [['High neckline', .50, .10], ['Satin balloon sleeve', .28, .44], ['Wide trousers', .48, .66]],
+  modern4: [['Bodice embroidery', .50, .20], ['Sheer cape drape', .75, .44], ['Split overskirt', .70, .70]],
+  modern5: [['Stand collar', .50, .11], ['Tonal brocade', .56, .42], ['Sleeve cuff', .18, .77]],
+  modern6: [['Geometric motif', .50, .18], ['Pleated panel', .67, .60], ['Cuffed sleeve', .25, .44]],
+  modern7: [['Gold scrollwork', .55, .22], ['Silk balloon sleeve', .28, .35], ['Sheer cape trail', .18, .68]],
+  modern9: [['Shoulder floral', .38, .16], ['Beaded placket', .50, .20], ['Cape drape', .75, .55]],
+  classic1: [['Gold floral embroidery', .54, .36], ['Pointed collar', .50, .11], ['Sleeve cuff', .19, .72]],
+  classic2: [['Shoulder floral', .34, .18], ['Side border motif', .36, .72], ['Button placket', .50, .38]],
+  classic3: [['Twin laced panel', .41, .34], ['Mandarin collar', .50, .11], ['Cuffed sleeve', .21, .73]],
+  classic4: [['Tonal pipings', .51, .28], ['Embroidered bib', .57, .38], ['Piped cuff', .19, .73]],
+  classic5: [['Black plume motif', .50, .64], ['Upper plume', .64, .21], ['Piped collar', .50, .10]],
+  formal1: [['Crystal lapel trim', .42, .45], ['Studded shoulder', .29, .26], ['Tailored cuff', .24, .78]],
+  formal2: [['Crystal fringe lapel', .42, .26], ['Branch appliques', .59, .38], ['Sheer cape hem', .26, .80]],
+  formal4: [['Green wave sequins', .27, .23], ['Diamond trellis', .54, .56], ['Embellished lapel', .42, .29]],
+  formal5: [['Gold braid rays', .63, .38], ['Diamond clusters', .56, .58], ['Diagonal trim', .35, .44]],
+  creative1: [['Crystal chevron top', .44, .23], ['Diamond patchwork', .53, .62], ['Studded shoulder', .34, .16]],
+  creative2: [['Sculpted torso', .50, .36], ['Open coat lapel', .31, .38], ['Side sleeve', .22, .52]],
   acc1: [['Laurel leaf veining', .37, .56], ['Double-row stem', .56, .62], ['Curved headband', .72, .36]],
   acc2: [['Honeycomb scale relief', .23, .52], ['Beaded cuff border', .61, .25], ['Open-back interior', .50, .63]],
   acc3: [['Textured filigree plate', .16, .62], ['Hinged knuckle joint', .42, .30], ['Amber cabochon tip', .87, .76]],
@@ -52,6 +71,7 @@ const reverseBtn = document.querySelector('#reverse');
 const zoomPill = document.querySelector('#stage-zoom-pill');
 const zoomLabel = document.querySelector('#stage-zoom-label');
 const zoomResetBtn = document.querySelector('#stage-zoom-reset');
+const orbitDot = document.querySelector('#stage-orbit-arc .orbit-dot');
 let marks = [], pinned = null, inspected = null;
 
 function showLoupeAt(u, v, label, { followPx = null } = {}) {
@@ -122,7 +142,7 @@ function toggleDetail(mark) {
   if (pinned) {
     macroMode = false;
     freeHover = false;
-    if (Math.cos(base) < 0) turn(0);
+    if (Math.cos(base) < 0) turn(Math.round(base / (Math.PI * 2)) * Math.PI * 2);
   }
   inspect(pinned);
 }
@@ -130,7 +150,7 @@ function toggleDetail(mark) {
 function preparePins(item) {
   pins.replaceChildren();
   options.replaceChildren();
-  marks = features[item[0]].map(data => {
+  marks = (features[item[0]] || []).map((data, idx) => {
     const pin = document.createElement('button');
     const option = document.createElement('button');
     const mark = { data, pin, option };
@@ -143,6 +163,7 @@ function preparePins(item) {
       button.onclick = () => toggleDetail(mark);
     }
     pin.className = 'fabric-pin';
+    pin.style.setProperty('--pin-i', String(idx));
     pin.setAttribute('aria-label', 'Inspect ' + data[0]);
     option.textContent = data[0];
     pins.append(pin);
@@ -172,9 +193,9 @@ function positionPins(aspect, depthAt) {
   }
 }
 
-function createRenderer(canvas, gl) {
-  const program = gl.createProgram();
-  for (const [kind, source] of [[gl.VERTEX_SHADER, `
+function createRenderer(targetCanvas, context) {
+  const program = context.createProgram();
+  for (const [kind, source] of [[context.VERTEX_SHADER, `
     attribute vec3 point;
     attribute vec2 uv;
     varying vec2 tex;
@@ -193,28 +214,28 @@ function createRenderer(canvas, gl) {
       gl_Position = vec4(vec2(x, y - detailShift) * scale * perspective, -z * .5, 1.);
       tex = uv;
       vPos = vec3(x, y, z);
-      // Base sculpted studio key + subtle rim lift.
       light = .96 + .18 * z - .09 * x + .035 * point.y;
-      // Interactive directional studio spotlight tracking cursor or calm sweep.
       vec2 sp = vec2(spotPos.x * .72, spotPos.y * .92);
       float dSpot = length(vec2(x, y) - sp);
       spotGlow = exp(-dSpot * dSpot * 2.4) * max(0., z + .38) * spotStrength;
       float sweep = sin(turn.x * 1.45 + lightPhase) * .48;
       float glint = exp(-pow((x - mix(sweep, sp.x, clamp(spotStrength, 0., 1.))) / .38, 2.)) * max(0., z + .16);
       sheen = glint * (rigid > .5 ? .24 : .15);
-    }`], [gl.FRAGMENT_SHADER, `
+    }`], [context.FRAGMENT_SHADER, `
     precision mediump float;
     varying vec2 tex;
     varying vec3 vPos;
     varying float light, spotGlow, sheen;
     uniform sampler2D fabric;
-    uniform float lining, solid, profileBlend, metallic;
+    uniform float lining, solid, profileBlend, metallic, flipBack;
     uniform vec3 profileCloth;
     void main() {
-      vec4 c = texture2D(fabric, tex);
+      vec2 uvSample = flipBack > .5 ? vec2(1. - tex.x, tex.y) : tex;
+      vec4 c = texture2D(fabric, uvSample);
       if (solid < .5 && c.a < .45) discard;
-      float luma = dot(c.rgb, vec3(.299, .587, .114));
-      vec3 keyLit = c.rgb * (light + spotGlow * .24);
+      vec3 texRgb = metallic > .5 ? c.rgb : mix(profileCloth, c.rgb, smoothstep(.52, .92, c.a));
+      float luma = dot(texRgb, vec3(.299, .587, .114));
+      vec3 keyLit = texRgb * (light + spotGlow * .24);
       vec3 highlight = (sheen * (metallic > .5 ? 1.2 : .85) + spotGlow * .12) * smoothstep(.20, .86, luma) * vec3(1., .95, .84);
       vec3 color = keyLit + highlight;
       if (lining > .5 && !gl_FrontFacing) {
@@ -224,93 +245,99 @@ function createRenderer(canvas, gl) {
         float value = .37 + .19 * curve - .075 * local.x + .04 * cos(tex.y * 15.) + brushed;
         color = vec3(value * .98, value, value * 1.025);
       }
-      // Seamlessly blend edge depth into front fabric tone so edges never show dark seams.
       float fabricShade = clamp(dot(color - profileCloth, vec3(.2126, .7152, .0722)), -.16, .16);
       vec3 profile = profileCloth * (light + spotGlow * .16) + fabricShade * .45;
       color = mix(color, profile, profileBlend);
       gl_FragColor = vec4(color, 1.);
     }`]]) {
-    const shader = gl.createShader(kind);
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
-    gl.attachShader(program, shader);
+    const shader = context.createShader(kind);
+    context.shaderSource(shader, source);
+    context.compileShader(shader);
+    if (!context.getShaderParameter(shader, context.COMPILE_STATUS)) throw Error(context.getShaderInfoLog(shader));
+    context.attachShader(program, shader);
   }
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error('Mesh program unavailable');
-  gl.useProgram(program);
-  gl.enable(gl.DEPTH_TEST);
-  gl.enable(gl.CULL_FACE);
+  context.linkProgram(program);
+  if (!context.getProgramParameter(program, context.LINK_STATUS)) throw Error('Mesh program unavailable');
+  context.useProgram(program);
+  context.enable(context.DEPTH_TEST);
+  context.enable(context.CULL_FACE);
 
-  const buffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  const buffer = context.createBuffer();
+  context.bindBuffer(context.ARRAY_BUFFER, buffer);
   for (const [name, size, offset] of [['point', 3, 0], ['uv', 2, 12]]) {
-    const loc = gl.getAttribLocation(program, name);
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 20, offset);
+    const loc = context.getAttribLocation(program, name);
+    context.enableVertexAttribArray(loc);
+    context.vertexAttribPointer(loc, size, context.FLOAT, false, 20, offset);
   }
   const textures = Array.from({ length: 2 }, () => {
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+    const texture = context.createTexture();
+    context.bindTexture(context.TEXTURE_2D, texture);
     for (const [key, value] of [
-      [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
-      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
-      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
-      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
-    ]) gl.texParameteri(gl.TEXTURE_2D, key, value);
+      [context.TEXTURE_MIN_FILTER, context.LINEAR],
+      [context.TEXTURE_MAG_FILTER, context.LINEAR],
+      [context.TEXTURE_WRAP_S, context.CLAMP_TO_EDGE],
+      [context.TEXTURE_WRAP_T, context.CLAMP_TO_EDGE],
+    ]) context.texParameteri(context.TEXTURE_2D, key, value);
     return texture;
   });
 
-  const uRotation = gl.getUniformLocation(program, 'turn');
-  const uScale = gl.getUniformLocation(program, 'scale');
-  const uSpotPos = gl.getUniformLocation(program, 'spotPos');
-  const uSpotStrength = gl.getUniformLocation(program, 'spotStrength');
-  const uLightPhase = gl.getUniformLocation(program, 'lightPhase');
-  const uProfileCloth = gl.getUniformLocation(program, 'profileCloth');
-  const uProfileBlend = gl.getUniformLocation(program, 'profileBlend');
-  const uRigid = gl.getUniformLocation(program, 'rigid');
-  const uMetallic = gl.getUniformLocation(program, 'metallic');
-  const uFloat = gl.getUniformLocation(program, 'floatOffset');
-  const uDetailShift = gl.getUniformLocation(program, 'detailShift');
-  const uLining = gl.getUniformLocation(program, 'lining');
-  const uSolid = gl.getUniformLocation(program, 'solid');
-  const uSide = gl.getUniformLocation(program, 'side');
+  const uRotation = context.getUniformLocation(program, 'turn');
+  const uScale = context.getUniformLocation(program, 'scale');
+  const uSpotPos = context.getUniformLocation(program, 'spotPos');
+  const uSpotStrength = context.getUniformLocation(program, 'spotStrength');
+  const uLightPhase = context.getUniformLocation(program, 'lightPhase');
+  const uProfileCloth = context.getUniformLocation(program, 'profileCloth');
+  const uProfileBlend = context.getUniformLocation(program, 'profileBlend');
+  const uRigid = context.getUniformLocation(program, 'rigid');
+  const uMetallic = context.getUniformLocation(program, 'metallic');
+  const uFloat = context.getUniformLocation(program, 'floatOffset');
+  const uDetailShift = context.getUniformLocation(program, 'detailShift');
+  const uLining = context.getUniformLocation(program, 'lining');
+  const uSolid = context.getUniformLocation(program, 'solid');
+  const uSide = context.getUniformLocation(program, 'side');
+  const uFlipBack = context.getUniformLocation(program, 'flipBack');
 
-  let count = 0, rimCount = 0, aspect = 1, openShell = false, accessoryMode = false, depthAt = () => 0;
+  let count = 0, rimCount = 0, aspect = 1, accessoryMode = false, depthAt = () => 0;
 
   return {
     getAspect() { return aspect; },
     set(image, back, opts = {}) {
-      aspect = image.width / image.height;
-      openShell = image.src.endsWith('/creative2-form.webp');
+      aspect = image.width / image.height || 0.75;
       accessoryMode = Boolean(opts.accessory);
 
       const sample = document.createElement('canvas');
-      const nx = 100, ny = 140;
-      sample.width = nx + 1;
+      const nx = 100, ny = 140, width = nx + 1;
+      sample.width = width;
       sample.height = ny + 1;
       const ctx = sample.getContext('2d');
-      ctx.drawImage(image, 0, 0, nx + 1, ny + 1);
-      const pixels = ctx.getImageData(0, 0, nx + 1, ny + 1).data;
-      const vertices = [], rows = [];
+      ctx.drawImage(image, 0, 0, width, ny + 1);
+      const pixels = ctx.getImageData(0, 0, width, ny + 1).data;
+      const vertices = [], rows = [], rim = [];
       const fullLength = aspect < 0.63;
 
       const clothSamples = [[], [], []];
-      for (let y = 15; y < ny * 0.75; y++) {
+      let fSumX = 0, fSumY = 0, fMass = 0;
+      for (let y = 0; y <= ny; y++) {
         for (let x = 0; x <= nx; x++) {
-          if (!accessoryMode && x > nx * 0.33 && x < nx * 0.67) continue;
-          const pixel = (y * (nx + 1) + x) * 4;
-          if (pixels[pixel + 3] < 230) continue;
-          clothSamples.forEach((channel, c) => channel.push(pixels[pixel + c]));
+          const pixel = (y * width + x) * 4;
+          const a = pixels[pixel + 3];
+          if (a > 127) {
+            fSumX += x / nx;
+            fSumY += y / ny;
+            fMass++;
+          }
+          if (y >= 15 && y < ny * 0.75 && a >= 230 && (accessoryMode || x <= nx * 0.33 || x >= nx * 0.67)) {
+            clothSamples.forEach((channel, c) => channel.push(pixels[pixel + c]));
+          }
         }
       }
-      gl.uniform3fv(uProfileCloth, clothSamples.map(channel => {
+      const clothRgb = clothSamples.map(channel => {
         channel.sort((a, b) => a - b);
         return (channel[Math.floor(channel.length / 2)] ?? 50) / 255;
-      }));
+      });
+      context.uniform3fv(uProfileCloth, clothRgb);
 
-      // Distance transform gives smooth rounded sculptural volume matching each garment's exact silhouette.
-      const width = nx + 1;
+      // Distance transform gives smooth rounded sculptural volume matching each piece's exact silhouette.
       const dist = new Float32Array(width * (ny + 1));
       for (let j = 0; j <= ny; j++) {
         for (let i = 0; i <= nx; i++) {
@@ -339,7 +366,7 @@ function createRenderer(canvas, gl) {
             const waist = fullLength ? 0.36 : 0.69;
             const waistCurve = Math.exp(-Math.pow((v - waist) / 0.13, 2));
             const chest = Math.exp(-Math.pow((v - waist * 0.48) / 0.18, 2));
-            const radius = (openShell ? 0.15 : fullLength ? 0.24 : 0.31) * (1 + 0.17 * chest - 0.23 * waistCurve);
+            const radius = (fullLength ? 0.24 : 0.31) * (1 + 0.17 * chest - 0.23 * waistCurve);
             const t = Math.min(1, d / radius);
             z = 0.002 + radius * Math.sqrt(t * (2 - t)) * (1 + 0.035 * Math.sin(u * 24 + v * 4));
           }
@@ -349,7 +376,6 @@ function createRenderer(canvas, gl) {
       }
       depthAt = (u, v) => rows[Math.round(v * ny)][Math.round(u * nx)][2];
 
-      const rim = [];
       function node(i, j) {
         if (i >= 0 && i <= nx && j >= 0 && j <= ny) {
           return { p: rows[j][i], a: pixels[(j * width + i) * 4 + 3] };
@@ -372,8 +398,8 @@ function createRenderer(canvas, gl) {
           const k = iy * width + ix;
           const gx = dist[k + 1] - dist[k - 1], gy = dist[k + width] - dist[k - width];
           const length = Math.hypot(gx, gy) || 1;
-          p[3] = Math.max(0, Math.min(1, inner[3] + 1.3 * gx / (length * nx)));
-          p[4] = Math.max(0, Math.min(1, inner[4] + 1.3 * gy / (length * ny)));
+          p[3] = Math.max(0, Math.min(1, inner[3] + 2.4 * gx / (length * nx)));
+          p[4] = Math.max(0, Math.min(1, inner[4] + 2.4 * gy / (length * ny)));
           poly.push(p);
           edge.push(p);
         }
@@ -395,56 +421,97 @@ function createRenderer(canvas, gl) {
       }
       count = vertices.length / 5;
       rimCount = rim.length / 5;
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices.concat(rim)), gl.STATIC_DRAW);
+      context.bindBuffer(context.ARRAY_BUFFER, buffer);
+      context.bufferData(context.ARRAY_BUFFER, new Float32Array(vertices.concat(rim)), context.STATIC_DRAW);
 
-      const pair = [image, back];
+      let backSource = back;
+      if (!accessoryMode && back && back !== image && fMass > 0) {
+        ctx.clearRect(0, 0, width, ny + 1);
+        ctx.drawImage(back, 0, 0, width, ny + 1);
+        const bp = ctx.getImageData(0, 0, width, ny + 1).data;
+        let bSumX = 0, bSumY = 0, bMass = 0;
+        for (let y = 0; y <= ny; y++) {
+          for (let x = 0; x <= nx; x++) {
+            if (bp[(y * width + x) * 4 + 3] > 127) {
+              bSumX += x / nx;
+              bSumY += y / ny;
+              bMass++;
+            }
+          }
+        }
+        if (bMass > 0) {
+          const bw = back.width || 900, bh = back.height || 1200;
+          const fx = fSumX / fMass, fy = fSumY / fMass;
+          const bx = bSumX / bMass, by = bSumY / bMass;
+          const shiftX = ((1 - fx) - bx) * bw;
+          const shiftY = (fy - by) * bh;
+          const aligned = document.createElement('canvas');
+          aligned.width = bw;
+          aligned.height = bh;
+          const actx = aligned.getContext('2d');
+          actx.fillStyle = `rgb(${clothRgb.map(v => Math.round(v * 255)).join(',')})`;
+          actx.fillRect(0, 0, bw, bh);
+          actx.save();
+          actx.filter = 'blur(18px)';
+          actx.drawImage(back, shiftX, shiftY, bw, bh);
+          actx.filter = 'blur(5px)';
+          actx.drawImage(back, shiftX, shiftY, bw, bh);
+          actx.restore();
+          actx.drawImage(back, shiftX, shiftY, bw, bh);
+          backSource = aligned;
+        }
+      }
+
+      const pair = [image, backSource];
       for (const [i, source] of pair.entries()) {
-        gl.bindTexture(gl.TEXTURE_2D, textures[i]);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        context.bindTexture(context.TEXTURE_2D, textures[i]);
+        context.texImage2D(context.TEXTURE_2D, 0, context.RGBA, context.RGBA, context.UNSIGNED_BYTE, source);
       }
     },
     positionPins() { positionPins(aspect, depthAt); },
     draw(angleVal, pitchVal, yOffset = 0, { sx = 0, sy = 0, sStrength = 0.65, phase = 0 } = {}) {
       const dpr = Math.min(devicePixelRatio || 1, 2);
-      const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+      const w = Math.round(targetCanvas.clientWidth * dpr), h = Math.round(targetCanvas.clientHeight * dpr);
       if (!w || !h) return;
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
+      if (targetCanvas.width !== w || targetCanvas.height !== h) {
+        targetCanvas.width = w;
+        targetCanvas.height = h;
       }
-      gl.viewport(0, 0, w, h);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      context.viewport(0, 0, w, h);
+      context.clear(context.COLOR_BUFFER_BIT | context.DEPTH_BUFFER_BIT);
       const zoom = Math.min(0.88, 0.88 * w / h / aspect) * userZoom;
-      gl.uniform2f(uScale, zoom * h / w, zoom);
-      gl.uniform1f(uDetailShift, 0);
-      gl.uniform2f(uRotation, angleVal, pitchVal);
-      gl.uniform2f(uSpotPos, sx, sy);
-      gl.uniform1f(uSpotStrength, sStrength);
-      gl.uniform1f(uLightPhase, phase);
-      gl.uniform1f(uRigid, accessoryMode ? 1 : 0);
-      gl.uniform1f(uMetallic, accessoryMode ? 1 : 0);
-      gl.uniform1f(uFloat, yOffset);
+      context.uniform2f(uScale, zoom * h / w, zoom);
+      context.uniform1f(uDetailShift, 0);
+      context.uniform2f(uRotation, angleVal, pitchVal);
+      context.uniform2f(uSpotPos, sx, sy);
+      context.uniform1f(uSpotStrength, sStrength);
+      context.uniform1f(uLightPhase, phase);
+      context.uniform1f(uRigid, accessoryMode ? 1 : 0);
+      context.uniform1f(uMetallic, accessoryMode ? 1 : 0);
+      context.uniform1f(uFloat, yOffset);
 
       const profile = Math.max(0, 1 - Math.abs(Math.cos(angleVal)) / 0.55);
-      const blend = openShell ? 0 : (accessoryMode ? 0.42 : 1) * profile * profile * (3 - 2 * profile);
-      gl.uniform1f(uProfileBlend, blend);
+      const blend = (accessoryMode ? 0.42 : 1) * profile * profile * (3 - 2 * profile);
+      context.uniform1f(uProfileBlend, blend);
 
+      context.enable(context.CULL_FACE);
       for (let i = 0; i < 2; i++) {
-        const inside = openShell && i === 0;
-        if (inside) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
-        gl.uniform1f(uLining, inside ? 1 : 0);
-        gl.uniform1f(uSolid, i && openShell ? 0 : 1);
-        gl.frontFace(i ? gl.CCW : gl.CW);
-        gl.bindTexture(gl.TEXTURE_2D, textures[i]);
-        gl.uniform1f(uSide, i ? -1 : 1);
-        gl.drawArrays(gl.TRIANGLES, 0, count);
+        context.uniform1f(uLining, 0);
+        context.uniform1f(uSolid, 1);
+        context.uniform1f(uFlipBack, !accessoryMode && i === 1 ? 1 : 0);
+        context.frontFace(i ? context.CCW : context.CW);
+        context.bindTexture(context.TEXTURE_2D, textures[i]);
+        context.uniform1f(uSide, i ? -1 : 1);
+        context.drawArrays(context.TRIANGLES, 0, count);
       }
-      gl.disable(gl.CULL_FACE);
-      gl.uniform1f(uSide, 1);
-      gl.uniform1f(uSolid, 1);
-      gl.uniform1f(uLining, 0);
-      gl.bindTexture(gl.TEXTURE_2D, textures[0]);
-      gl.drawArrays(gl.TRIANGLES, count, rimCount);
+      context.disable(context.CULL_FACE);
+      context.uniform1f(uSide, 1);
+      context.uniform1f(uSolid, 1);
+      context.uniform1f(uLining, 0);
+      context.uniform1f(uFlipBack, 0);
+      context.uniform1f(uProfileBlend, accessoryMode ? blend : Math.max(blend, 0.92));
+      context.bindTexture(context.TEXTURE_2D, textures[0]);
+      context.drawArrays(context.TRIANGLES, count, rimCount);
     },
   };
 }
@@ -467,6 +534,21 @@ function updateBackdropSpotlight(nx, ny, active) {
   stage.style.setProperty('--spot-a', active.toFixed(2));
 }
 
+function updateOrbitUi(currentAngle) {
+  const TAU = Math.PI * 2;
+  const norm = ((currentAngle % TAU) + TAU) % TAU;
+  if (orbitDot) {
+    const cx = 120 - 108 * Math.sin(norm);
+    const cy = 20 + 12 * Math.cos(norm);
+    orbitDot.setAttribute('cx', cx.toFixed(1));
+    orbitDot.setAttribute('cy', cy.toFixed(1));
+  }
+  const sx = (-Math.sin(norm) * 18).toFixed(1) + 'px';
+  const sc = (1 - 0.08 * Math.abs(Math.sin(norm)) + Math.max(0, userZoom - 1) * 0.06).toFixed(3);
+  stage.style.setProperty('--shadow-x', sx);
+  stage.style.setProperty('--shadow-scale', sc);
+}
+
 const t0 = performance.now();
 function drawStage(now = performance.now()) {
   const t = (now - t0) / 1000;
@@ -486,6 +568,7 @@ function drawStage(now = performance.now()) {
     fallback.style.transform = userZoom > 1.005 || flip < 0 ? `scale(${flip * userZoom}, ${userZoom})` : '';
   }
   updateBackdropSpotlight(spotX, spotY, 0.35 + spotActive * 0.65);
+  updateOrbitUi(angle);
 }
 
 function ensureLoop() {
@@ -498,7 +581,7 @@ function tick(now) {
   const t = (now - t0) / 1000;
   const reduce = still.matches;
 
-  if (!reduce && renderer && !canvas.hidden && !drag && !hoveringStage && !pinned && !macroMode) {
+  if (!reduce && STAGE_FX.idleBreath && renderer && !canvas.hidden && !drag && !hoveringStage && !pinned && !macroMode) {
     if (isAccessoryItem(activeItem)) {
       const wantA = base + Math.sin(t * 0.72) * 0.42;
       const wantP = Math.sin(t * 0.48) * 0.085;
@@ -531,11 +614,16 @@ function tick(now) {
   userZoom += (targetZoom - userZoom) * (reduce ? 1 : 0.18);
   drawStage(now);
 
-  const moving = !reduce && renderer && !canvas.hidden;
+  const moving = !reduce && STAGE_FX.idleBreath && renderer && !canvas.hidden;
   const settling = Math.abs(target - angle) + Math.abs(tilt - pitch) + Math.abs(spotTargetX - spotX) + Math.abs(targetZoom - userZoom) > 0.002;
   if (moving || settling) {
     rafId = requestAnimationFrame(tick);
   }
+}
+
+function syncBackButtonLabel() {
+  const back = Math.cos(base) < -0.2;
+  reverseBtn.textContent = back ? 'View front' : 'View back';
 }
 
 function rotate(x, y = 0) {
@@ -551,11 +639,12 @@ function rotate(x, y = 0) {
 function turn(x) {
   base = x;
   rotate(base);
-  const back = Math.cos(base) < 0;
-  reverseBtn.textContent = back ? 'View front' : 'View back';
+  syncBackButtonLabel();
   if (!renderer && activeItem) {
-    fallback.src = 'assets/' + activeItem[0] + (back ? '-reverse.webp' : '-form.webp');
-    fallback.style.scale = back ? '-1 1' : '1';
+    const [frontSrc, backSrc] = formUrls(activeItem);
+    const back = Math.cos(base) < -0.2;
+    fallback.src = back ? backSrc : frontSrc;
+    fallback.style.scale = back && isAccessoryItem(activeItem) ? '-1 1' : '1';
     fallback.alt = activeItem[1] + (back ? ' rear view' : ' front view');
   }
 }
@@ -709,7 +798,14 @@ const endPinch = e => {
 stage.addEventListener('touchend', endPinch);
 stage.addEventListener('touchcancel', endPinch);
 
-reverseBtn.onclick = () => turn((Math.round(base / Math.PI) + 1) * Math.PI);
+reverseBtn.onclick = () => {
+  const TAU = Math.PI * 2;
+  const showingBack = Math.cos(base) < -0.2;
+  const targetAngle = showingBack
+    ? Math.round(base / TAU) * TAU
+    : Math.round((base - Math.PI) / TAU) * TAU + Math.PI;
+  turn(targetAngle);
+};
 document.querySelector('#left').onclick = () => turn(base - Math.PI / 4);
 document.querySelector('#right').onclick = () => turn(base + Math.PI / 4);
 
@@ -720,22 +816,59 @@ stage.onkeydown = e => {
   }
 };
 
-async function loadForm(item) {
-  return Promise.all(['-form.webp', '-reverse.webp'].map(async suffix => {
+function loadImage(srcUrl, { priority = '' } = {}) {
+  if (imageCache.has(srcUrl)) return imageCache.get(srcUrl);
+  const promise = new Promise((resolve, reject) => {
     const im = new Image();
-    im.src = 'assets/' + item[0] + suffix;
-    await im.decode();
-    return im;
-  }));
+    im.decoding = 'async';
+    if (priority && 'fetchPriority' in im) im.fetchPriority = priority;
+    const finish = () => resolve(im);
+    im.onerror = () => {
+      imageCache.delete(srcUrl);
+      reject(new Error('Failed to load ' + srcUrl));
+    };
+    im.src = srcUrl;
+    if (typeof im.decode === 'function') {
+      im.decode().then(finish, () => {
+        if (im.complete && im.naturalWidth > 0) finish();
+        else im.onload = finish;
+      });
+    } else {
+      im.onload = finish;
+    }
+  });
+  imageCache.set(srcUrl, promise);
+  return promise;
+}
+
+function loadForm(item, opts = {}) {
+  const key = item[0];
+  if (formCache.has(key)) return formCache.get(key);
+  const promise = Promise.all(formUrls(item).map(srcUrl => loadImage(srcUrl, opts))).catch(err => {
+    formCache.delete(key);
+    throw err;
+  });
+  formCache.set(key, promise);
+  return promise;
+}
+
+function triggerRunwayReveal(dir = 1) {
+  if (!STAGE_FX.runwayReveal || still.matches) return;
+  stage.style.setProperty('--reveal-dir', String(dir < 0 ? -1 : 1));
+  stage.classList.remove('is-revealing');
+  void stage.offsetWidth;
+  stage.classList.add('is-revealing');
+  clearTimeout(revealTimer);
+  revealTimer = setTimeout(() => stage.classList.remove('is-revealing'), 760);
 }
 
 new ResizeObserver(() => drawStage()).observe(stage);
 
-export function showModel(item) {
+export function showModel(item, { dir = 0 } = {}) {
   activeItem = item;
   const [id, name, type] = item;
   const token = ++version;
-  const url = 'assets/' + id + '-form.webp';
+  const [url] = formUrls(item);
   const accessory = isAccessoryItem(item);
 
   document.querySelector('#stageName').textContent = name;
@@ -749,21 +882,19 @@ export function showModel(item) {
   userZoom = 1; targetZoom = 1; zoomArmed = false; syncZoomUi();
   turn(0);
 
-  document.querySelector('#view-note').textContent = accessory
-    ? 'Animated in 3D · Drag to rotate 360°, move cursor to aim the light, or use Macro zoom.'
-    : id === 'creative2'
-      ? 'Drag 360° or click View back to see the black ribbon tied across the open back.'
-      : item[5]
-        ? 'Real front and back photos · Drag 360°, aim the studio light, or use Macro zoom.'
-        : 'Drag to rotate 360°, move across the piece to aim the studio light, or click Macro zoom.';
+  document.querySelector('#view-note').textContent = 'Drag to rotate 360°, move across the piece to aim the studio light, or click Macro zoom.';
 
-  frontPhoto = new Image();
-  frontPhoto.src = url;
-  frontPhoto.onload = () => {
+  const showSwitch = hasShownInitial;
+  hasShownInitial = true;
+  if (showSwitch) triggerRunwayReveal(dir || 1);
+
+  loadImage(url, { priority: 'high' }).then(im => {
     if (token !== version) return;
+    frontPhoto = im;
     drawStage();
     if (inspected) inspect(inspected);
-  };
+  }).catch(() => {});
+
   preparePins(item);
   pins.hidden = true;
   fallback.src = url;
@@ -772,8 +903,9 @@ export function showModel(item) {
   canvas.hidden = true;
 
   if (renderer) {
-    loadForm(item).then(images => {
+    loadForm(item, { priority: 'high' }).then(images => {
       if (token !== version) return;
+      frontPhoto = images[0];
       renderer.set(images[0], images[1], { accessory });
       canvas.hidden = false;
       fallback.hidden = true;
@@ -783,7 +915,7 @@ export function showModel(item) {
   }
 }
 
-// Restore original live WebGL 3D model hover on desktop + tap/long-press on mobile wardrobe cards
+// Live WebGL 3D model hover on desktop + tap/long-press on mobile wardrobe & accessory cards
 let cardCanvas, cardRenderer, hovered, hoverVersion = 0, cardRaf = 0;
 
 function ensureCardRenderer() {
@@ -839,6 +971,7 @@ export function attachHover(surface, item) {
     pressTimer = setTimeout(() => {
       if (touchStart && !touchStart.moved) {
         longPressed = true;
+        surface.dataset.skipClickUntil = String(Date.now() + 500);
         startTouchCardSpin(surface, item);
       }
     }, 300);
@@ -880,9 +1013,7 @@ export function attachHover(surface, item) {
   const endTouch = e => {
     if (e.pointerType === 'mouse') return;
     clearTimeout(pressTimer);
-    if (touchStart?.id === e.pointerId && !touchStart.moved && !longPressed) {
-      startTouchCardSpin(surface, item);
-    }
+    if (longPressed) surface.dataset.skipClickUntil = String(Date.now() + 500);
     touchStart = null;
   };
   surface.onpointerup = endTouch;
@@ -925,8 +1056,7 @@ magnify.onclick = () => {
   macroMode = !macroMode;
   freeHover = false;
   if (macroMode) {
-    if (Math.cos(base) < 0) turn(0);
-    // Show first curated spot immediately so click/touch users see instant macro feedback.
+    if (Math.cos(base) < 0) turn(Math.round(base / (Math.PI * 2)) * Math.PI * 2);
     if (marks[0]) {
       const [label, u, v] = marks[0].data;
       showLoupeAt(u, v, label + ' · Move cursor to scan');

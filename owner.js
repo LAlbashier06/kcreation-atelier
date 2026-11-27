@@ -56,9 +56,8 @@ function fmtTimeOnly(slot) {
   const h12 = ((hh + 11) % 12) + 1;
   return `${h12}:${String(mm).padStart(2, '0')} ${ap}`;
 }
-function esc(value) {
-  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-}
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const pieceThumbUrl = id => String(id || '').startsWith('acc') ? `/assets/${esc(id)}-form.webp` : `/assets/models/${esc(id)}/01_front.webp`;
 
 // Application state
 let catalog = new Map();
@@ -268,7 +267,7 @@ function renderDeskAccessoryPicker({ gridEl, countEl, selectedSet, mainItemId, s
     const label = document.createElement('label');
     label.className = 'desk-acc-tile' + (checked ? ' is-checked' : '') + (conflict ? ' is-conflict' : '');
     label.innerHTML = `
-      <span class="desk-acc-thumb"><img src="/assets/${esc(accId)}-form.webp" alt="" decoding="async"></span>
+      <span class="desk-acc-thumb"><img src="${pieceThumbUrl(accId)}" alt="" decoding="async"></span>
       <span class="desk-acc-copy">
         <span class="desk-acc-name">${esc(accName)}</span>
         <span class="desk-acc-meta" data-tone="${tone}">${esc(meta)}</span>
@@ -507,7 +506,7 @@ function buildLedgerRow(row, { showRowTools = false } = {}) {
   article.className = 'ledger-row' + (selectedRef && selectedRef.kind === row.kind && selectedRef.id === row.id ? ' is-selected' : '');
 
   const thumbHtml = rental
-    ? `<div class="row-thumb"><img src="/assets/${esc(row.item)}-form.webp" alt="" loading="lazy"></div>`
+    ? `<div class="row-thumb"><img src="${pieceThumbUrl(row.item)}" alt="" loading="lazy"></div>`
     : `<div class="row-thumb row-thumb--makeup" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 11.7 8.3 16.5 10l-4.8 1.7L10 16.5l-1.7-4.8L3.5 10l4.8-1.7Z"/></svg></div>`;
 
   const titleText = rental ? `${pieceName(row)} · ${sizeLabel(row.size)}` : pieceName(row);
@@ -829,7 +828,7 @@ function renderWardrobe() {
     card.className = 'stock-card';
     card.innerHTML = `
       <div class="stock-media">
-        <img src="/assets/${esc(id)}-form.webp" alt="${esc(name)}" loading="lazy">
+        <img src="${pieceThumbUrl(id)}" alt="${esc(name)}" loading="lazy">
         <div class="stock-status">${statusPill}</div>
       </div>
       <div class="stock-body">
@@ -1082,7 +1081,7 @@ function renderInspector() {
   inspectorBody.replaceChildren();
 
   const thumbHtml = rental
-    ? `<div class="insp-thumb"><img src="/assets/${esc(row.item)}-form.webp" alt=""></div>`
+    ? `<div class="insp-thumb"><img src="${pieceThumbUrl(row.item)}" alt=""></div>`
     : `<div class="insp-thumb row-thumb--makeup"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 11.7 8.3 16.5 10l-4.8 1.7L10 16.5l-1.7-4.8L3.5 10l4.8-1.7Z"/></svg></div>`;
 
   const activeNotifyMode = defaultNotifyMode(row);

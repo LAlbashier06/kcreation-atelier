@@ -1,4 +1,4 @@
-import {showModel,attachHover,restoreStage} from './model.js?v=showcase-8';
+import {showModel,attachHover,restoreStage} from './model.js?v=showcase-9';
 const thumbById=id=>id.startsWith('acc')?'assets/'+id+'-form.webp':'assets/models/'+id+'/01_front.webp';
 const outfitAngle=(id,angle)=>'assets/models/'+id+'/'+angle+'.webp';
 const $=s=>document.querySelector(s);
@@ -447,7 +447,7 @@ function setupSlideConfirm(form,onConfirm){
     drag={id:e.pointerId,startX:e.clientX,baseX:currentX};
     root.classList.add('dragging');
     root.classList.remove('is-invalid');
-    thumb.setPointerCapture(e.pointerId);
+    try{thumb.setPointerCapture(e.pointerId)}catch{}
   });
   thumb.addEventListener('pointermove',e=>{
     if(!drag||drag.id!==e.pointerId||locked)return;
@@ -571,7 +571,9 @@ function openBooking(item){
   $('#bookStatus').textContent='';
   $('#rent-ref-box').hidden=true;
   rentalSlider?.reset();
-  $('#rent').showModal();
+  const rentDlg=$('#rent');
+  rentDlg.showModal();
+  rentDlg.scrollTop=0;
   requestAnimationFrame(()=>rentalSlider?.reset());
 }
 $('#booking').oninput=e=>{if(e.target?.closest('#acc-picker-grid'))return;const f=$('#booking');f.end.min=f.start.value||today();f.event.min=f.start.value||today();f.event.max=f.end.value;showReservedDates();renderAccessoryPicker();updateReturnDueNote();$('#bookStatus').textContent=''};
@@ -585,7 +587,9 @@ function openMakeupBooking(){
   $('#makeup-status').textContent='';
   $('#makeup-ref-box').hidden=true;
   makeupSlider?.reset();
-  $('#makeup-dialog').showModal();
+  const makeupDlg=$('#makeup-dialog');
+  makeupDlg.showModal();
+  makeupDlg.scrollTop=0;
   requestAnimationFrame(()=>makeupSlider?.reset());
 }
 $('#makeup-book').onclick=openMakeupBooking;
@@ -720,6 +724,7 @@ function openStatusDialog(prefillRef='',prefillVerify=''){
   if(prefillRef)refIn.value=prefillRef;
   if(prefillVerify)verIn.value=prefillVerify;
   dlg.showModal();
+  dlg.scrollTop=0;
   if(prefillRef&&prefillVerify){$('#status-form').requestSubmit()}
   else if(prefillRef){verIn.focus()}
   else{refIn.focus()}

@@ -10,13 +10,13 @@ export const STAGE_FX = {
   pedestal: true,
   orbitalArc: true,
   idleBreath: !minimalFx,
-  runwayReveal: !minimalFx,
+  runwayReveal: false,
 };
 if (minimalFx) stage.dataset.fx = 'minimal';
 
 let base = 0, drag = null, hoveringStage = false;
 let renderer, angle = 0, pitch = 0, target = 0, tilt = 0, version = 0;
-let rafId = 0, floatY = 0, revealTimer = 0, hasShownInitial = false;
+let rafId = 0, floatY = 0;
 let spotX = 0, spotY = -0.15, spotTargetX = 0, spotTargetY = -0.15, spotActive = 0;
 let macroMode = false, freeHover = false;
 let userZoom = 1, targetZoom = 1, zoomArmed = false, pinch = null, pointerStart = null;
@@ -692,7 +692,7 @@ stage.onpointerdown = e => {
   if (pinch) return;
   pointerStart = { id: e.pointerId, x: e.clientX, y: e.clientY, type: e.pointerType, moved: false };
   drag = { id: e.pointerId, x: e.clientX, base };
-  stage.setPointerCapture(e.pointerId);
+  try { stage.setPointerCapture(e.pointerId); } catch {}
   ensureLoop();
 };
 
@@ -852,16 +852,6 @@ function loadForm(item, opts = {}) {
   return promise;
 }
 
-function triggerRunwayReveal(dir = 1) {
-  if (!STAGE_FX.runwayReveal || still.matches) return;
-  stage.style.setProperty('--reveal-dir', String(dir < 0 ? -1 : 1));
-  stage.classList.remove('is-revealing');
-  void stage.offsetWidth;
-  stage.classList.add('is-revealing');
-  clearTimeout(revealTimer);
-  revealTimer = setTimeout(() => stage.classList.remove('is-revealing'), 760);
-}
-
 new ResizeObserver(() => drawStage()).observe(stage);
 
 export function showModel(item, { dir = 0 } = {}) {
@@ -883,10 +873,6 @@ export function showModel(item, { dir = 0 } = {}) {
   turn(0);
 
   document.querySelector('#view-note').textContent = 'Drag to rotate 360°, move across the piece to aim the studio light, or click Macro zoom.';
-
-  const showSwitch = hasShownInitial;
-  hasShownInitial = true;
-  if (showSwitch) triggerRunwayReveal(dir || 1);
 
   loadImage(url, { priority: 'high' }).then(im => {
     if (token !== version) return;

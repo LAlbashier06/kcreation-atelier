@@ -55,6 +55,9 @@ button, input, select, textarea {
   font: inherit;
   color: inherit;
 }
+button, a, label {
+  -webkit-tap-highlight-color: transparent;
+}
 button {
   cursor: pointer;
   touch-action: manipulation;
@@ -1260,6 +1263,7 @@ button:disabled { opacity: .55; cursor: wait; }
 /* === New Booking Dialog === */
 .desk-dialog {
   width: min(580px, 94vw);
+  max-height: 90vh;
   max-height: 90dvh;
   padding: 0;
   border: 1px solid var(--line-strong);
@@ -1267,14 +1271,21 @@ button:disabled { opacity: .55; cursor: wait; }
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 24px 56px rgba(15, 17, 21, .28);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  margin: auto;
 }
 .desk-dialog[open] {
-  display: flex;
-  flex-direction: column;
+  display: block;
 }
 .desk-dialog::backdrop { background: rgba(15, 17, 21, .58); }
 .dialog-head {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--surface);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1283,8 +1294,6 @@ button:disabled { opacity: .55; cursor: wait; }
 }
 .dialog-head h2 { margin: 0; font-size: 1.08rem; font-weight: 700; }
 .dialog-body {
-  flex: 1;
-  overflow-y: auto;
   padding: 18px 20px 20px;
   display: grid;
   gap: 14px;

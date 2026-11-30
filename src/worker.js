@@ -17,15 +17,77 @@ const DOWN_STATES = new Set(['unverified', 'received']);
 const DEPOSIT_STATES = new Set(['unverified', 'received', 'returned']);
 const TABLES = { rental: 'requests', makeup: 'appointments' };
 const MAKEUP_END = "COALESCE(until, strftime('%Y-%m-%dT%H:%M', slot, '+1 hour'))";
+const MAX_BODY_BYTES = 8192;
+const EMAIL_ADDRESS = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const RATE_BUCKET_CAP = 2000;
+const rateBuckets = new Map();
 
-function json(status, data) {
+class HttpError extends Error {
+  constructor(message, status = 400, headers = {}) {
+    super(message);
+    this.status = status;
+    this.headers = headers;
+  }
+}
+
+function json(status, data, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+      'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+      ...extraHeaders,
     },
   });
+}
+
+function getClientIp(request) {
+  return (request.headers.get('CF-Connecting-IP') || '').trim() || 'unknown';
+}
+
+function pruneRateBucket(key, windowMs, now = Date.now()) {
+  const cutoff = now - windowMs;
+  const entries = rateBuckets.get(key);
+  if (!entries) return [];
+  const active = entries.filter(ts => ts > cutoff);
+  if (active.length) rateBuckets.set(key, active);
+  else rateBuckets.delete(key);
+  return active;
+}
+
+function checkRateLimit(scope, ip, maxHits, windowMs) {
+  const key = `${scope}:${ip}`;
+  const now = Date.now();
+  const active = pruneRateBucket(key, windowMs, now);
+  if (active.length >= maxHits) {
+    const retryAfterSec = Math.max(1, Math.ceil((active[0] + windowMs - now) / 1000));
+    throw new HttpError('Too many requests. Please wait a moment and try again.', 429, {
+      'Retry-After': String(retryAfterSec),
+    });
+  }
+  return key;
+}
+
+function recordRateHit(scope, ip, windowMs) {
+  const key = `${scope}:${ip}`;
+  const now = Date.now();
+  const active = pruneRateBucket(key, windowMs, now);
+  if (rateBuckets.size >= RATE_BUCKET_CAP && !rateBuckets.has(key)) {
+    const oldestKey = rateBuckets.keys().next().value;
+    if (oldestKey !== undefined) rateBuckets.delete(oldestKey);
+  }
+  active.push(now);
+  rateBuckets.set(key, active);
+}
+
+function clearRateHits(scope, ip) {
+  rateBuckets.delete(`${scope}:${ip}`);
 }
 
 function manilaNowParts() {
@@ -91,21 +153,21 @@ function parseAccessories(catalog, raw, excludeItem = null) {
     try {
       list = JSON.parse(raw);
     } catch {
-      throw new Error('Choose valid accessories from the KCreation catalog.');
+      throw new HttpError('Choose valid accessories from the KCreation catalog.');
     }
   }
   if (!Array.isArray(list) || list.length > 20) {
-    throw new Error('Choose valid accessories from the KCreation catalog.');
+    throw new HttpError('Choose valid accessories from the KCreation catalog.');
   }
   const out = [];
   const seen = new Set();
   for (const entry of list) {
-    if (typeof entry !== 'string') throw new Error('Choose valid accessories from the KCreation catalog.');
+    if (typeof entry !== 'string') throw new HttpError('Choose valid accessories from the KCreation catalog.');
     const accId = entry.trim();
     if (!accId || accId === excludeItem || seen.has(accId)) continue;
     const cat = catalog.get(accId);
     if (!cat || cat[2] !== 'Accessories') {
-      throw new Error('Choose valid accessories from the KCreation catalog.');
+      throw new HttpError('Choose valid accessories from the KCreation catalog.');
     }
     seen.add(accId);
     out.push(accId);
@@ -123,13 +185,13 @@ function storedAccessories(catalog, raw, excludeItem = null) {
 
 function parseFields(payload, limits) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error('Invalid request.');
+    throw new HttpError('Invalid request.');
   }
   const out = {};
   for (const [key, limit] of Object.entries(limits)) {
     const val = payload[key] ?? '';
     if (typeof val !== 'string' || val.length > limit || (key !== 'message' && !val.trim())) {
-      throw new Error('Check the ' + key + ' field.');
+      throw new HttpError('Check the ' + key + ' field.');
     }
     out[key] = val.trim();
   }
@@ -138,18 +200,18 @@ function parseFields(payload, limits) {
 
 function parseOptionalEmail(raw) {
   if (raw == null || raw === '') return '';
-  if (typeof raw !== 'string') throw new Error('Enter a valid email address, or leave it blank.');
+  if (typeof raw !== 'string') throw new HttpError('Enter a valid email address, or leave it blank.');
   const cleaned = raw.trim();
   if (!cleaned) return '';
-  if (cleaned.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
-    throw new Error('Enter a valid email address, or leave it blank.');
+  if (cleaned.length > 160 || !EMAIL_ADDRESS.test(cleaned)) {
+    throw new HttpError('Enter a valid email address, or leave it blank.');
   }
   return cleaned;
 }
 
 function extractCustomerEmail(row) {
   const direct = String(row?.email ?? '').trim();
-  if (direct && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(direct)) return direct;
+  if (direct && EMAIL_ADDRESS.test(direct)) return direct;
   const fromContact = String(row?.contact ?? '').match(/[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+/);
   return fromContact ? fromContact[0] : '';
 }
@@ -157,28 +219,28 @@ function extractCustomerEmail(row) {
 function sourceFor(payload, owner) {
   if (!owner) return 'Website';
   const source = payload.source;
-  if (!SOURCES.has(source)) throw new Error('Choose where the booking came from.');
+  if (!SOURCES.has(source)) throw new HttpError('Choose where the booking came from.');
   return source;
 }
 
 function parseRentalDates(payload, allowPast = false) {
   const { start, end } = parseFields(payload, { start: 10, end: 10 });
   if (!isIsoDate(start) || !isIsoDate(end)) {
-    throw new Error('Choose valid rental dates with the event inside the rental period.');
+    throw new HttpError('Choose valid rental dates with the event inside the rental period.');
   }
   const rawEvent = payload.event == null ? '' : payload.event;
   if (typeof rawEvent !== 'string' || rawEvent.trim().length > 10) {
-    throw new Error('Check the event field.');
+    throw new HttpError('Check the event field.');
   }
   const event = rawEvent.trim();
   if (event) {
     if (!isIsoDate(event) || event < start || event > end) {
-      throw new Error('Choose valid rental dates with the event inside the rental period.');
+      throw new HttpError('Choose valid rental dates with the event inside the rental period.');
     }
   }
   const today = manilaNowParts().date;
   if (start > end || (!allowPast && start < today)) {
-    throw new Error('Choose valid rental dates with the event inside the rental period.');
+    throw new HttpError('Choose valid rental dates with the event inside the rental period.');
   }
   return { start, end, event };
 }
@@ -186,9 +248,9 @@ function parseRentalDates(payload, allowPast = false) {
 function parseMakeupTimes(payload) {
   const { slot, until } = parseFields(payload, { slot: 16, until: 16 });
   if (!isIsoDateTime(slot) || !isIsoDateTime(until)) {
-    throw new Error('Choose a valid date and time in the Philippines.');
+    throw new HttpError('Choose a valid date and time in the Philippines.');
   }
-  if (until <= slot) throw new Error('Makeup must end after it starts.');
+  if (until <= slot) throw new HttpError('Makeup must end after it starts.');
   return { slot, until };
 }
 
@@ -212,7 +274,7 @@ function parseRentalMeta(payload, { catalog, owner = false, itemId = null, exist
     } else if (typeof raw === 'string' && isIsoDate(raw.trim())) {
       booked_on = raw.trim();
     } else {
-      throw new Error('Choose a valid booking date.');
+      throw new HttpError('Choose a valid booking date.');
     }
   }
 
@@ -226,14 +288,14 @@ function parseRentalMeta(payload, { catalog, owner = false, itemId = null, exist
     } else if (typeof raw === 'string' && /^([1-9][0-9]{0,5}|1000000)$/.test(raw.trim())) {
       rental_price = Number(raw.trim());
     } else {
-      throw new Error('Enter a valid rental price in pesos, or leave it blank.');
+      throw new HttpError('Enter a valid rental price in pesos, or leave it blank.');
     }
   }
 
   let down_payment_status = existing ? existing.down_payment_status : 'unverified';
   if ('down_payment_status' in payload) {
     if (!DOWN_STATES.has(payload.down_payment_status)) {
-      throw new Error('Choose a valid down payment status.');
+      throw new HttpError('Choose a valid down payment status.');
     }
     down_payment_status = payload.down_payment_status;
   }
@@ -241,7 +303,7 @@ function parseRentalMeta(payload, { catalog, owner = false, itemId = null, exist
   let deposit_status = existing ? existing.deposit_status : 'unverified';
   if ('deposit_status' in payload) {
     if (!DEPOSIT_STATES.has(payload.deposit_status)) {
-      throw new Error('Choose a valid security deposit status.');
+      throw new HttpError('Choose a valid security deposit status.');
     }
     deposit_status = payload.deposit_status;
   }
@@ -251,10 +313,18 @@ function parseRentalMeta(payload, { catalog, owner = false, itemId = null, exist
     const raw = payload.handed_over;
     if (raw === true || raw === 1 || raw === '1' || raw === 'true' || raw === 'on') handed_over = 1;
     else if (raw === false || raw === 0 || raw === '0' || raw === 'false' || raw === '') handed_over = 0;
-    else throw new Error('Choose whether the items have been handed over.');
+    else throw new HttpError('Choose whether the items have been handed over.');
   }
 
   return { booked_on, rental_price, down_payment_status, deposit_status, handed_over };
+}
+
+function rentalConflictSql(wantedCount, excludeClause = '') {
+  const ph = Array(wantedCount).fill('?').join(',');
+  return (
+    `EXISTS (SELECT 1 FROM requests AS other WHERE other.confirmed=1${excludeClause} AND other.start<=? AND other.end>=? ` +
+    `AND (other.item IN (${ph}) OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(other.accessories) THEN other.accessories ELSE '[]' END) AS je WHERE je.value IN (${ph}))))`
+  );
 }
 
 async function checkRentalConflict(db, catalog, row, exclude = 0) {
@@ -271,9 +341,9 @@ async function checkRentalConflict(db, catalog, row, exclude = 0) {
         const name = catalog.get(pieceId)?.[1] ?? pieceId;
         const nxt = addDaysIso(other.end, 1);
         if (pieceId === row.item) {
-          throw new Error(`${name} is already reserved from ${other.start} to ${other.end} (next available ${nxt}).`);
+          throw new HttpError(`${name} is already reserved from ${other.start} to ${other.end} (next available ${nxt}).`);
         }
-        throw new Error(`${name} is already reserved from ${other.start} to ${other.end} (next available ${nxt}). Choose other dates or uncheck it.`);
+        throw new HttpError(`${name} is already reserved from ${other.start} to ${other.end} (next available ${nxt}). Choose other dates or uncheck it.`);
       }
     }
   }
@@ -285,13 +355,13 @@ async function checkMakeupConflict(db, row, exclude = 0) {
     .prepare(`SELECT 1 FROM appointments WHERE confirmed=1 AND id!=? AND slot<? AND ${MAKEUP_END}>? LIMIT 1`)
     .bind(exclude, limit, row.slot)
     .first();
-  if (hit) throw new Error('That time overlaps a confirmed makeup appointment.');
+  if (hit) throw new HttpError('That time overlaps a confirmed makeup appointment.');
 }
 
 async function saveRental(db, catalog, payload, owner = false) {
   const base = parseFields(payload, { item: 40, size: 16, name: 100, contact: 160, message: 1000 });
   const cat = catalog.get(base.item);
-  if (!cat || base.size !== cat[3]) throw new Error('Choose a listed garment and size.');
+  if (!cat || base.size !== cat[3]) throw new HttpError('Choose a listed garment and size.');
   const dates = parseRentalDates(payload, owner);
   const meta = parseRentalMeta(payload, { catalog, owner, itemId: base.item });
   const accessoriesList = parseAccessories(catalog, payload.accessories, base.item);
@@ -307,28 +377,34 @@ async function saveRental(db, catalog, payload, owner = false) {
     confirmed: owner ? 1 : 0,
   };
   await checkRentalConflict(db, catalog, row);
+  const wanted = [row.item, ...accessoriesList];
   const res = await db
     .prepare(
       'INSERT INTO requests (item,size,start,end,event,name,contact,email,message,source,confirmed,booked_on,rental_price,down_payment_status,deposit_status,handed_over,accessories) ' +
-      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+      'SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT ' + rentalConflictSql(wanted.length)
     )
     .bind(
       row.item, row.size, row.start, row.end, row.event,
       row.name, row.contact, row.email, row.message, row.source, row.confirmed,
-      row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories
+      row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories,
+      row.end, row.start, ...wanted, ...wanted
     )
     .run();
+  if (!res.meta.changes) {
+    await checkRentalConflict(db, catalog, row);
+    throw new HttpError('This piece was just reserved for those dates. Please pick another date.', 409);
+  }
   return { id: Number(res.meta.last_row_id), row };
 }
 
 async function saveAppointment(db, payload, owner = false) {
   const base = parseFields(payload, { slot: 16, name: 100, contact: 160, message: 1000 });
-  if (!isIsoDateTime(base.slot)) throw new Error('Choose a valid date and time in the Philippines.');
+  if (!isIsoDateTime(base.slot)) throw new HttpError('Choose a valid date and time in the Philippines.');
   if (!owner && base.slot <= manilaNowParts().dateTime) {
-    throw new Error('Choose a future appointment time in the Philippines.');
+    throw new HttpError('Choose a future appointment time in the Philippines.');
   }
   const rawGuests = String(payload.guests ?? '1').trim();
-  if (!/^[1-9][0-9]?$/.test(rawGuests)) throw new Error('Enter a group size between 1 and 99.');
+  if (!/^[1-9][0-9]?$/.test(rawGuests)) throw new HttpError('Enter a group size between 1 and 99.');
   let until = null;
   if (owner) {
     const times = parseMakeupTimes(payload);
@@ -344,17 +420,27 @@ async function saveAppointment(db, payload, owner = false) {
     confirmed: owner ? 1 : 0,
   };
   await checkMakeupConflict(db, row);
+  const limit = row.until || addMinutesIso(row.slot, 1);
   const res = await db
-    .prepare('INSERT INTO appointments (slot,until,guests,name,contact,email,message,source,confirmed) VALUES (?,?,?,?,?,?,?,?,?)')
-    .bind(row.slot, row.until, row.guests, row.name, row.contact, row.email, row.message, row.source, row.confirmed)
+    .prepare(
+      'INSERT INTO appointments (slot,until,guests,name,contact,email,message,source,confirmed) ' +
+      "SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM appointments AS a2 WHERE a2.confirmed=1 AND a2.slot<? AND COALESCE(a2.until, strftime('%Y-%m-%dT%H:%M', a2.slot, '+1 hour'))>?)"
+    )
+    .bind(
+      row.slot, row.until, row.guests, row.name, row.contact, row.email, row.message, row.source, row.confirmed,
+      limit, row.slot
+    )
     .run();
+  if (!res.meta.changes) {
+    throw new HttpError('That time overlaps a confirmed makeup appointment.', 409);
+  }
   return { id: Number(res.meta.last_row_id), row };
 }
 
 async function getOpenRow(db, table, id) {
   const row = await db.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
   if (!row || (row.confirmed !== 0 && row.confirmed !== 1)) {
-    throw new Error('This booking is missing or closed.');
+    throw new HttpError('This booking is missing or closed.');
   }
   return row;
 }
@@ -365,7 +451,7 @@ async function confirmRental(db, catalog, id, payload) {
   const meta = parseRentalMeta(payload, { catalog, owner: true, itemId: existing.item, existing });
   let message = existing.message;
   if ('message' in payload) {
-    if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new Error('Check the message field.');
+    if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new HttpError('Check the message field.');
     message = payload.message.trim();
   }
   const accList = 'accessories' in payload
@@ -373,12 +459,23 @@ async function confirmRental(db, catalog, id, payload) {
     : storedAccessories(catalog, existing.accessories, existing.item);
   const row = { ...existing, ...dates, ...meta, message, accessories: JSON.stringify(accList), accessoriesList: accList, confirmed: 1 };
   await checkRentalConflict(db, catalog, row, id);
-  await db
+  const wanted = [row.item, ...accList];
+  const res = await db
     .prepare(
-      'UPDATE requests SET confirmed=1,start=?,end=?,event=?,message=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? WHERE id=?'
+      'UPDATE requests SET confirmed=1,start=?,end=?,event=?,message=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? ' +
+      'WHERE id=? AND confirmed IN (0,1) AND NOT ' + rentalConflictSql(wanted.length, ' AND other.id!=?')
     )
-    .bind(row.start, row.end, row.event, row.message, row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories, id)
+    .bind(
+      row.start, row.end, row.event, row.message, row.booked_on, row.rental_price,
+      row.down_payment_status, row.deposit_status, row.handed_over, row.accessories,
+      id, id, row.end, row.start, ...wanted, ...wanted
+    )
     .run();
+  if (!res.meta.changes) {
+    await getOpenRow(db, 'requests', id);
+    await checkRentalConflict(db, catalog, row, id);
+    throw new HttpError('This booking conflicts with another reservation.', 409);
+  }
   return row;
 }
 
@@ -387,22 +484,29 @@ async function confirmAppointment(db, id, payload) {
   const times = parseMakeupTimes(payload);
   let message = existing.message;
   if ('message' in payload) {
-    if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new Error('Check the message field.');
+    if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new HttpError('Check the message field.');
     message = payload.message.trim();
   }
   const row = { ...existing, ...times, message, confirmed: 1 };
   await checkMakeupConflict(db, row, id);
-  await db
-    .prepare('UPDATE appointments SET confirmed=1,slot=?,until=?,message=? WHERE id=?')
-    .bind(row.slot, row.until, row.message, id)
+  const res = await db
+    .prepare(
+      'UPDATE appointments SET confirmed=1,slot=?,until=?,message=? WHERE id=? AND confirmed IN (0,1) ' +
+      "AND NOT EXISTS (SELECT 1 FROM appointments AS a2 WHERE a2.confirmed=1 AND a2.id!=? AND a2.slot<? AND COALESCE(a2.until, strftime('%Y-%m-%dT%H:%M', a2.slot, '+1 hour'))>?)"
+    )
+    .bind(row.slot, row.until, row.message, id, id, row.until, row.slot)
     .run();
+  if (!res.meta.changes) {
+    await getOpenRow(db, 'appointments', id);
+    throw new HttpError('That time overlaps a confirmed makeup appointment.', 409);
+  }
   return row;
 }
 
 async function updateBooking(db, catalog, kind, id, payload) {
   const table = TABLES[kind];
   const existing = await db.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(id).first();
-  if (!existing) throw new Error('This booking no longer exists.');
+  if (!existing) throw new HttpError('This booking no longer exists.');
   const row = { ...existing };
 
   if ('name' in payload) row.name = parseFields(payload, { name: 100 }).name;
@@ -410,11 +514,11 @@ async function updateBooking(db, catalog, kind, id, payload) {
   if ('email' in payload) row.email = parseOptionalEmail(payload.email);
   else row.email = row.email || '';
   if ('message' in payload) {
-    if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new Error('Check the message field.');
+    if (typeof payload.message !== 'string' || payload.message.length > 1000) throw new HttpError('Check the message field.');
     row.message = payload.message.trim();
   }
   if ('source' in payload) {
-    if (payload.source !== 'Website' && !SOURCES.has(payload.source)) throw new Error('Choose a valid booking source.');
+    if (payload.source !== 'Website' && !SOURCES.has(payload.source)) throw new HttpError('Choose a valid booking source.');
     row.source = payload.source;
   }
 
@@ -422,7 +526,7 @@ async function updateBooking(db, catalog, kind, id, payload) {
     if ('item' in payload) {
       const itemId = parseFields(payload, { item: 40 }).item;
       const cat = catalog.get(itemId);
-      if (!cat) throw new Error('Choose a listed garment or accessory.');
+      if (!cat) throw new HttpError('Choose a listed garment or accessory.');
       row.item = itemId;
       row.size = cat[3];
     }
@@ -438,20 +542,39 @@ async function updateBooking(db, catalog, kind, id, payload) {
       }, true));
     }
     Object.assign(row, parseRentalMeta(payload, { catalog, owner: true, itemId: row.item, existing: row }));
-    if (row.confirmed === 1) await checkRentalConflict(db, catalog, row, id);
-    await db
-      .prepare(
-        'UPDATE requests SET item=?,size=?,start=?,end=?,event=?,name=?,contact=?,email=?,message=?,source=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? WHERE id=?'
-      )
-      .bind(
-        row.item, row.size, row.start, row.end, row.event, row.name, row.contact, row.email, row.message, row.source,
-        row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories, id
-      )
-      .run();
+    if (row.confirmed === 1) {
+      await checkRentalConflict(db, catalog, row, id);
+      const wanted = [row.item, ...accList];
+      const res = await db
+        .prepare(
+          'UPDATE requests SET item=?,size=?,start=?,end=?,event=?,name=?,contact=?,email=?,message=?,source=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? ' +
+          'WHERE id=? AND NOT ' + rentalConflictSql(wanted.length, ' AND other.id!=?')
+        )
+        .bind(
+          row.item, row.size, row.start, row.end, row.event, row.name, row.contact, row.email, row.message, row.source,
+          row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories,
+          id, id, row.end, row.start, ...wanted, ...wanted
+        )
+        .run();
+      if (!res.meta.changes) {
+        await checkRentalConflict(db, catalog, row, id);
+        throw new HttpError('This booking conflicts with another reservation.', 409);
+      }
+    } else {
+      await db
+        .prepare(
+          'UPDATE requests SET item=?,size=?,start=?,end=?,event=?,name=?,contact=?,email=?,message=?,source=?,booked_on=?,rental_price=?,down_payment_status=?,deposit_status=?,handed_over=?,accessories=? WHERE id=?'
+        )
+        .bind(
+          row.item, row.size, row.start, row.end, row.event, row.name, row.contact, row.email, row.message, row.source,
+          row.booked_on, row.rental_price, row.down_payment_status, row.deposit_status, row.handed_over, row.accessories, id
+        )
+        .run();
+    }
   } else {
     if ('guests' in payload) {
       const rawGuests = String(payload.guests ?? '').trim();
-      if (!/^[1-9][0-9]?$/.test(rawGuests)) throw new Error('Enter a group size between 1 and 99.');
+      if (!/^[1-9][0-9]?$/.test(rawGuests)) throw new HttpError('Enter a group size between 1 and 99.');
       row.guests = Number(rawGuests);
     }
     if ('slot' in payload || 'until' in payload) {
@@ -460,11 +583,23 @@ async function updateBooking(db, catalog, kind, id, payload) {
         until: payload.until ?? (row.until || addMinutesIso(row.slot, 60)),
       }));
     }
-    if (row.confirmed === 1) await checkMakeupConflict(db, row, id);
-    await db
-      .prepare('UPDATE appointments SET slot=?,until=?,guests=?,name=?,contact=?,email=?,message=?,source=? WHERE id=?')
-      .bind(row.slot, row.until, row.guests, row.name, row.contact, row.email, row.message, row.source, id)
-      .run();
+    if (row.confirmed === 1) {
+      await checkMakeupConflict(db, row, id);
+      const limit = row.until || addMinutesIso(row.slot, 1);
+      const res = await db
+        .prepare(
+          'UPDATE appointments SET slot=?,until=?,guests=?,name=?,contact=?,email=?,message=?,source=? WHERE id=? ' +
+          "AND NOT EXISTS (SELECT 1 FROM appointments AS a2 WHERE a2.confirmed=1 AND a2.id!=? AND a2.slot<? AND COALESCE(a2.until, strftime('%Y-%m-%dT%H:%M', a2.slot, '+1 hour'))>?)"
+        )
+        .bind(row.slot, row.until, row.guests, row.name, row.contact, row.email, row.message, row.source, id, id, limit, row.slot)
+        .run();
+      if (!res.meta.changes) throw new HttpError('That time overlaps a confirmed makeup appointment.', 409);
+    } else {
+      await db
+        .prepare('UPDATE appointments SET slot=?,until=?,guests=?,name=?,contact=?,email=?,message=?,source=? WHERE id=?')
+        .bind(row.slot, row.until, row.guests, row.name, row.contact, row.email, row.message, row.source, id)
+        .run();
+    }
   }
 }
 
@@ -473,7 +608,7 @@ async function closeBooking(db, kind, id, action) {
   const row = await getOpenRow(db, table, id);
   const today = manilaNowParts().date;
   if (action === 'return' && (kind !== 'rental' || row.confirmed !== 1 || row.start > today)) {
-    throw new Error('Only a rental that has started can be marked returned.');
+    throw new HttpError('Only a rental that has started can be marked returned.');
   }
   const status = action === 'return' ? 2 : (row.confirmed ? -1 : -2);
   await db.prepare(`UPDATE ${table} SET confirmed=? WHERE id=?`).bind(status, id).run();
@@ -483,7 +618,7 @@ async function closeBooking(db, kind, id, action) {
 async function deleteBooking(db, kind, id) {
   const table = TABLES[kind];
   const res = await db.prepare(`DELETE FROM ${table} WHERE id=?`).bind(id).run();
-  if (!res.meta.changes) throw new Error('This booking no longer exists.');
+  if (!res.meta.changes) throw new HttpError('This booking no longer exists.');
 }
 
 async function timingSafeEquals(a, b) {
@@ -584,6 +719,7 @@ async function sendAppsScriptEmail(env, { to, subject, html, text }) {
   const res = await fetch(env.APPS_SCRIPT_URL, {
     method: 'POST',
     redirect: 'follow',
+    signal: AbortSignal.timeout(15_000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       secret: env.APPS_SCRIPT_SECRET || '',
@@ -595,11 +731,9 @@ async function sendAppsScriptEmail(env, { to, subject, html, text }) {
       replyTo,
     }),
   });
-  const detail = await res.text();
-  let parsed = null;
-  try { parsed = JSON.parse(detail); } catch {}
-  const ok = res.ok && (!parsed || parsed.ok !== false);
-  return { ok, status: res.status, detail: detail.slice(0, 260) };
+  const parsed = await res.json().catch(() => null);
+  const ok = res.ok && parsed?.ok === true;
+  return { ok, status: res.status, detail: ok ? '' : 'Apps Script did not acknowledge the send.' };
 }
 
 function buildCustomerEmail(catalog, origin, kind, id, row, eventType) {
@@ -724,23 +858,39 @@ function normalizeContactToken(value) {
 }
 
 function verifyContactMatch(storedContact, provided) {
-  const a = normalizeContactToken(storedContact);
-  const b = normalizeContactToken(provided);
-  if (!a || b.length < 4) return false;
+  const rawStored = String(storedContact ?? '').trim().toLowerCase();
+  const rawProvided = String(provided ?? '').trim().toLowerCase();
+  const b = normalizeContactToken(rawProvided);
+  if (!rawStored || b.length < 4) return false;
+
+  const emailMatch = rawStored.match(/([^\s@,;<>]+)@([^\s@,;<>]+\.[^\s@,;<>]+)/);
+  if (emailMatch) {
+    const fullEmail = normalizeContactToken(emailMatch[0]);
+    const localPart = normalizeContactToken(emailMatch[1]);
+    if (rawProvided.includes('@')) {
+      return Boolean(fullEmail) && b === fullEmail;
+    }
+    if (!localPart) return false;
+    if (b === localPart) return true;
+    return localPart.length >= 6 && localPart.endsWith(b);
+  }
+
+  const a = normalizeContactToken(rawStored);
+  if (!a) return false;
   return a === b || a.endsWith(b);
 }
 
 async function lookupBookingStatus(db, catalog, refRaw, verifyRaw) {
   const m = /^\s*(?:KC-)?([RM])-?(\d{1,10})\s*$/i.exec(String(refRaw ?? ''));
-  if (!m) throw new Error('Enter a valid booking reference like KC-R2 or KC-M1.');
+  if (!m) throw new HttpError('Enter a valid booking reference like KC-R2 or KC-M1.', 404);
   const kind = m[1].toUpperCase() === 'R' ? 'rental' : 'makeup';
   const id = Number(m[2]);
-  if (!Number.isInteger(id) || id <= 0) throw new Error('Enter a valid booking reference like KC-R2 or KC-M1.');
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError('Enter a valid booking reference like KC-R2 or KC-M1.', 404);
   const row = kind === 'makeup'
     ? await db.prepare(`SELECT *, ${MAKEUP_END} AS estimated_end FROM appointments WHERE id=?`).bind(id).first()
     : await db.prepare('SELECT * FROM requests WHERE id=?').bind(id).first();
   if (!row || !(verifyContactMatch(row.contact, verifyRaw) || verifyContactMatch(row.email, verifyRaw))) {
-    throw new Error('No matching booking found. Double-check your reference code and the last 4 digits/characters of your contact.');
+    throw new HttpError('No matching booking found. Double-check your reference code and the last 4 digits of your phone or email.', 404);
   }
   const codeMap = { 0: 'pending', 1: 'confirmed', 2: 'returned', '-1': 'cancelled', '-2': 'declined' };
   const status_code = codeMap[row.confirmed] || 'pending';
@@ -789,10 +939,132 @@ async function lookupBookingStatus(db, catalog, refRaw, verifyRaw) {
 
 async function readJsonBody(request) {
   const ct = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
-  if (ct !== 'application/json') throw Object.assign(new Error('Unsupported content type.'), { status: 403 });
-  const raw = await request.text();
-  if (!raw || raw.length > 8192) throw new Error('Invalid request size.');
-  return JSON.parse(raw);
+  if (ct !== 'application/json') throw new HttpError('Unsupported content type.', 403);
+
+  const clHeader = request.headers.get('Content-Length');
+  if (clHeader !== null) {
+    const cl = Number(clHeader);
+    if (Number.isFinite(cl) && cl > MAX_BODY_BYTES) {
+      throw new HttpError('Invalid request size.', 413);
+    }
+  }
+  if (!request.body) throw new HttpError('Invalid request size.', 400);
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new HttpError('Invalid request size.', 413);
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError('Invalid request.', 400);
+  }
+  if (total === 0) throw new HttpError('Invalid request size.', 400);
+
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  let parsed;
+  try {
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(combined);
+    if (!raw.trim()) throw new HttpError('Invalid request size.', 400);
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError('Invalid request.', 400);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError('Invalid request.', 400);
+  }
+  return parsed;
+}
+
+async function verifyTurnstile(request, env, payload, expectedAction) {
+  // Conditional activation: remains dormant until TURNSTILE_SECRET_KEY is configured in Cloudflare secrets.
+  if (!env.TURNSTILE_SECRET_KEY) return;
+
+  const token = payload['cf-turnstile-response'];
+  if (typeof token !== 'string' || !token.length || token.length > 2048) {
+    throw new HttpError('Please complete the verification check and try again.', 403);
+  }
+  const allowedHostnames = new Set(
+    (env.TURNSTILE_HOSTNAMES || '')
+      .split(',')
+      .map(h => h.trim())
+      .filter(Boolean)
+  );
+  if (!allowedHostnames.has(new URL(request.url).hostname)) {
+    throw new HttpError('Security verification is unavailable on this site.', 403);
+  }
+
+  let result;
+  try {
+    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(10_000),
+      body: new URLSearchParams({
+        secret: env.TURNSTILE_SECRET_KEY,
+        response: token,
+        ...(request.headers.get('CF-Connecting-IP') ? { remoteip: getClientIp(request) } : {}),
+      }),
+    });
+    if (!r.ok) throw new Error(`siteverify ${r.status}`);
+    result = await r.json();
+  } catch {
+    throw new HttpError('Security verification could not be completed. Please try again.', 403);
+  }
+
+  if (
+    result?.success !== true ||
+    result.action !== expectedAction ||
+    !allowedHostnames.has(result.hostname)
+  ) {
+    throw new HttpError('Security verification failed. Please try again.', 403);
+  }
+}
+
+async function authorizeOwnerOrReject(request, env) {
+  const ip = getClientIp(request);
+  checkRateLimit('owner_auth_fail', ip, 8, 15 * 60_000);
+  const auth = request.headers.get('Authorization') || '';
+  if (await isAuthorizedOwner(request, env)) {
+    clearRateHits('owner_auth_fail', ip);
+    return;
+  }
+  const hasCandidate = auth.startsWith('Bearer ') && auth.slice(7).trim().length > 0;
+  if (hasCandidate) {
+    recordRateHit('owner_auth_fail', ip, 15 * 60_000);
+  }
+  const msg = hasCandidate
+    ? 'Incorrect owner passcode. Please try again.'
+    : 'Sign in with your Studio Desk passcode to continue.';
+  throw new HttpError(msg, 401);
+}
+
+function handleRouteError(pathname, err) {
+  if (err instanceof HttpError) {
+    return json(err.status, { message: err.message }, err.headers);
+  }
+  console.error(JSON.stringify({
+    event: 'internal_error',
+    path: pathname,
+    error: err instanceof Error ? err.message : String(err),
+  }));
+  return json(500, { message: 'Something went wrong. Please try again shortly.' });
 }
 
 export default {
@@ -802,80 +1074,87 @@ export default {
 
     // Public availability endpoint (expands paired accessories so both standalone & bundled rentals show live availability)
     if (request.method === 'GET' && pathname === '/availability') {
-      const [catalog, { results }] = await Promise.all([
-        getCatalog(env, url.origin),
-        env.DB.prepare('SELECT item,size,start,end,handed_over,accessories FROM requests WHERE confirmed=1').all(),
-      ]);
-      const expanded = [];
-      for (const row of results) {
-        expanded.push({
-          item: row.item,
-          size: row.size,
-          start: row.start,
-          end: row.end,
-          handed_over: row.handed_over,
-          bundled_with: null,
-        });
-        for (const accId of storedAccessories(catalog, row.accessories, row.item)) {
+      try {
+        const [catalog, { results }] = await Promise.all([
+          getCatalog(env, url.origin),
+          env.DB.prepare('SELECT item,size,start,end,handed_over,accessories FROM requests WHERE confirmed=1').all(),
+        ]);
+        const expanded = [];
+        for (const row of results) {
           expanded.push({
-            item: accId,
-            size: catalog.get(accId)?.[3] ?? 'One size',
+            item: row.item,
+            size: row.size,
             start: row.start,
             end: row.end,
             handed_over: row.handed_over,
-            bundled_with: row.item,
+            bundled_with: null,
           });
+          for (const accId of storedAccessories(catalog, row.accessories, row.item)) {
+            expanded.push({
+              item: accId,
+              size: catalog.get(accId)?.[3] ?? 'One size',
+              start: row.start,
+              end: row.end,
+              handed_over: row.handed_over,
+              bundled_with: row.item,
+            });
+          }
         }
+        return json(200, expanded);
+      } catch (err) {
+        return handleRouteError(pathname, err);
       }
-      return json(200, expanded);
     }
 
     // Public private-verified booking status lookup (requires ref + contact verification)
     if (request.method === 'GET' && pathname === '/status') {
       try {
+        const ip = getClientIp(request);
+        checkRateLimit('status_lookup', ip, 20, 10 * 60_000);
+        recordRateHit('status_lookup', ip, 10 * 60_000);
         const catalog = await getCatalog(env, url.origin);
         const info = await lookupBookingStatus(env.DB, catalog, url.searchParams.get('ref'), url.searchParams.get('verify'));
         return json(200, info);
       } catch (err) {
-        return json(404, { message: err instanceof Error ? err.message : 'Booking not found.' });
+        return handleRouteError(pathname, err);
       }
     }
 
     // Owner API: GET /owner/bookings
     if (request.method === 'GET' && pathname === '/owner/bookings') {
-      if (!(await isAuthorizedOwner(request, env))) {
-        const msg = request.headers.get('Authorization')
-          ? 'Incorrect owner passcode. Please try again.'
-          : 'Sign in with your Studio Desk passcode to continue.';
-        return json(401, { message: msg });
+      try {
+        await authorizeOwnerOrReject(request, env);
+        const [catalog, rentals, makeup] = await Promise.all([
+          getCatalog(env, url.origin),
+          env.DB.prepare('SELECT * FROM requests ORDER BY id DESC').all(),
+          env.DB.prepare(`SELECT *, ${MAKEUP_END} AS estimated_end FROM appointments ORDER BY id DESC`).all(),
+        ]);
+        const normalizedRentals = rentals.results.map(r => ({
+          ...r,
+          accessories: storedAccessories(catalog, r.accessories, r.item),
+        }));
+        return json(200, { rentals: normalizedRentals, makeup: makeup.results });
+      } catch (err) {
+        return handleRouteError(pathname, err);
       }
-      const [catalog, rentals, makeup] = await Promise.all([
-        getCatalog(env, url.origin),
-        env.DB.prepare('SELECT * FROM requests ORDER BY id DESC').all(),
-        env.DB.prepare(`SELECT *, ${MAKEUP_END} AS estimated_end FROM appointments ORDER BY id DESC`).all(),
-      ]);
-      const normalizedRentals = rentals.results.map(r => ({
-        ...r,
-        accessories: storedAccessories(catalog, r.accessories, r.item),
-      }));
-      return json(200, { rentals: normalizedRentals, makeup: makeup.results });
     }
 
     // Mutating POST routes
     if (request.method === 'POST' && (pathname === '/request' || pathname === '/appointment' || pathname === '/owner/bookings')) {
-      const origin = request.headers.get('Origin');
-      if (origin && origin !== url.origin) {
-        return json(403, { message: 'Cross-origin request blocked.' });
-      }
-      const isOwner = pathname === '/owner/bookings';
-      if (isOwner && !(await isAuthorizedOwner(request, env))) {
-        const msg = request.headers.get('Authorization')
-          ? 'Incorrect owner passcode. Please try again.'
-          : 'Sign in with your Studio Desk passcode to continue.';
-        return json(401, { message: msg });
-      }
-
       try {
+        const origin = request.headers.get('Origin');
+        if (origin && origin !== url.origin) {
+          throw new HttpError('Cross-origin request blocked.', 403);
+        }
+        const isOwner = pathname === '/owner/bookings';
+        if (isOwner) {
+          await authorizeOwnerOrReject(request, env);
+        } else {
+          const ip = getClientIp(request);
+          checkRateLimit('public_submit', ip, 6, 15 * 60_000);
+          recordRateHit('public_submit', ip, 15 * 60_000);
+        }
+
         const payload = await readJsonBody(request);
         const catalog = await getCatalog(env, url.origin);
         if (isOwner) {
@@ -887,13 +1166,13 @@ export default {
             });
             console.log(JSON.stringify({ event: 'test_email', ok: out.ok, status: out.status, detail: out.detail }));
             if (!out.ok) {
-              return json(400, { message: `Test email failed (${out.status || 'config'}): ${out.detail}` });
+              throw new HttpError(`Test email failed (${out.status || 'config'}): ${out.detail}`, 400);
             }
             return json(200, { message: `Test email sent to ${out.to.join(', ')}.` });
           }
           const { kind, action } = parseFields(payload, { kind: 10, action: 10 });
           if (!(kind in TABLES) || !['add', 'confirm', 'edit', 'delete', 'cancel', 'return'].includes(action)) {
-            throw new Error('Invalid booking action.');
+            throw new HttpError('Invalid booking action.');
           }
           if (action === 'add') {
             const saved = kind === 'rental'
@@ -904,7 +1183,7 @@ export default {
             return json(200, { id: saved.id, message: label });
           }
           const id = payload.id;
-          if (!Number.isInteger(id) || id <= 0) throw new Error('Invalid booking reference.');
+          if (!Number.isInteger(id) || id <= 0) throw new HttpError('Invalid booking reference.');
           if (action === 'confirm') {
             const confirmedRow = kind === 'rental'
               ? await confirmRental(env.DB, catalog, id, payload)
@@ -933,6 +1212,7 @@ export default {
         }
 
         // Public customer booking submission
+        await verifyTurnstile(request, env, payload, pathname === '/request' ? 'rental_request' : 'makeup_request');
         if (pathname === '/request') {
           const { id, row } = await saveRental(env.DB, catalog, payload, false);
           const ref = bookingRef('rental', id);
@@ -957,9 +1237,7 @@ export default {
         ]));
         return json(201, { id, ref, message: `Request ${ref} received. Kian will confirm your appointment shortly.` });
       } catch (err) {
-        const code = err?.status || 400;
-        console.error(JSON.stringify({ event: 'api_error', path: pathname, status: code, error: err instanceof Error ? err.message : String(err) }));
-        return json(code, { message: err instanceof Error ? err.message : 'Invalid request.' });
+        return handleRouteError(pathname, err);
       }
     }
 

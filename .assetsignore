@@ -13,6 +13,7 @@ __pycache__
 *.sql
 *.jsonc
 *.ts
+test_*.mjs
 package.json
 package-lock.json
 .env

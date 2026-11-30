@@ -24,7 +24,8 @@
     }
   ],
   "vars": {
-    "NOTIFY_EMAIL": "kianmata1301@gmail.com"
+    "NOTIFY_EMAIL": "kianmata1301@gmail.com",
+    "TURNSTILE_HOSTNAMES": "kcreation.kcreation-atelier.workers.dev"
   },
   "observability": {
     "enabled": true,

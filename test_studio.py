@@ -159,6 +159,8 @@ class CalendarTest(unittest.TestCase):
         with urllib.request.urlopen(base + '/assets/gcash-deposit-qr.png') as res:
             self.assertEqual(res.status, 200)
             self.assertEqual(res.headers.get_content_type(), 'image/png')
+            self.assertEqual(res.headers.get('X-Content-Type-Options'), 'nosniff')
+            self.assertEqual(res.headers.get('X-Frame-Options'), 'DENY')
             self.assertGreater(len(res.read()), 1000)
 
         with urllib.request.urlopen(base + '/assets/models/classic1/01_front.webp') as res:
@@ -332,12 +334,16 @@ class CalendarTest(unittest.TestCase):
         self.assertEqual(confirmed['status_code'], 'confirmed')
         self.assertEqual(confirmed['status_label'], 'Booking Confirmed')
         self.assertEqual(confirmed['down_payment_status'], 'received')
-        # Makeup status & decline flow
+        # Makeup status & decline flow (domain suffix must never pass email verification)
         mid = studio.save_appointment(dict(slot=day(2)+'T09:00', name='Mina', contact='mina@example.com', message='Soft glam', guests='2'))
         studio.close_booking('makeup', mid, 'cancel')
-        declined = studio.lookup_booking_status(f'KC-M{mid}', 'example.com')
+        for bad_verify in ('example.com', 'lcom', '@example.com', 'a@example.com'):
+            with self.assertRaises(ValueError):
+                studio.lookup_booking_status(f'KC-M{mid}', bad_verify)
+        declined = studio.lookup_booking_status(f'KC-M{mid}', 'mina')
         self.assertEqual(declined['status_code'], 'declined')
         self.assertEqual(declined['status_label'], 'Request Declined')
+        self.assertEqual(studio.lookup_booking_status(f'KC-M{mid}', 'mina@example.com')['ref'], f'KC-M{mid}')
 
     def test_optional_email_and_status_lookup(self):
         day = lambda n: (self.day+timedelta(days=n)).isoformat()
@@ -353,9 +359,12 @@ class CalendarTest(unittest.TestCase):
         m_row = next(m for m in data['makeup'] if m['id'] == mid)
         self.assertEqual(r_row['email'], 'ana.garcia@gmail.com')
         self.assertEqual(m_row['email'], 'ana.garcia@gmail.com')
-        # Status lookup matches by email as well as phone
-        by_email = studio.lookup_booking_status(f'KC-R{rid}', 'ana.garcia@gmail.com')
-        self.assertEqual(by_email['ref'], f'KC-R{rid}')
+        # Domain suffix guesses must fail; full email or phone/local-part match succeeds
+        for bad_verify in ('gmail.com', 'lcom', '@gmail.com', 'other@gmail.com'):
+            with self.assertRaises(ValueError):
+                studio.lookup_booking_status(f'KC-R{rid}', bad_verify)
+        self.assertEqual(studio.lookup_booking_status(f'KC-R{rid}', 'ana.garcia@gmail.com')['ref'], f'KC-R{rid}')
+        self.assertEqual(studio.lookup_booking_status(f'KC-R{rid}', 'ana.garcia')['ref'], f'KC-R{rid}')
         studio.update_booking('rental', rid, dict(email='new.ana@gmail.com'))
         by_new = studio.lookup_booking_status(f'KC-R{rid}', 'new.ana@gmail.com')
         self.assertEqual(by_new['ref'], f'KC-R{rid}')

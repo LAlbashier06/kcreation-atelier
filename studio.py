@@ -113,7 +113,7 @@ def optional_email(raw):
     cleaned = raw.strip()
     if not cleaned:
         return ''
-    if len(cleaned) > 160 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', cleaned):
+    if len(cleaned) > 160 or not re.fullmatch(r'[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+', cleaned):
         raise ValueError('Enter a valid email address, or leave it blank.')
     return cleaned
 
@@ -477,11 +477,26 @@ def normalize_contact_token(value):
 
 
 def verify_contact_match(stored_contact, provided):
-    a = normalize_contact_token(stored_contact)
-    b = normalize_contact_token(provided)
-    if not a or len(b) < 4:
+    raw_stored = (stored_contact or '').strip().lower()
+    raw_provided = (provided or '').strip().lower()
+    b = normalize_contact_token(raw_provided)
+    if not raw_stored or len(b) < 4:
         return False
-    return a == b or a.endswith(b)
+    email_match = re.search(r'([^\s@,;<>]+)@([^\s@,;<>]+\.[^\s@,;<>]+)', raw_stored)
+    if email_match:
+        full_email = normalize_contact_token(email_match.group(0))
+        local_part = normalize_contact_token(email_match.group(1))
+        if '@' in raw_provided:
+            return bool(full_email) and secrets.compare_digest(b, full_email)
+        if not local_part:
+            return False
+        if secrets.compare_digest(b, local_part):
+            return True
+        return len(local_part) >= 6 and local_part.endswith(b)
+    a = normalize_contact_token(raw_stored)
+    if not a:
+        return False
+    return secrets.compare_digest(a, b) or a.endswith(b)
 
 
 def lookup_booking_status(ref_raw, verify_raw):
@@ -568,6 +583,10 @@ class Site(SimpleHTTPRequestHandler):
         if not getattr(self, '_cache_set', False) and urlsplit(getattr(self, 'path', '')).path.startswith('/assets/'):
             self.send_header('Cache-Control', 'public, max-age=3600')
             self._cache_set = True
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
+        self.send_header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()')
         super().end_headers()
     def reply(self,status,data):
         body=json.dumps(data).encode()

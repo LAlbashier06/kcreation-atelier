@@ -6,14 +6,33 @@
  * - Who has access: Anyone
  * - Script Properties: KCREATION_SECRET = <matching APPS_SCRIPT_SECRET in Cloudflare>
  */
+function constantTimeEqual(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  const len = Math.max(sa.length, sb.length);
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < len; i++) {
+    const ca = i < sa.length ? sa.charCodeAt(i) : 0;
+    const cb = i < sb.length ? sb.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
+  }
+  return diff === 0 && sa.length > 0;
+}
+
 function doPost(e) {
   try {
-    const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    const raw = e && e.postData && e.postData.contents;
+    if (!raw || raw.length > 450000) {
+      return jsonOut({ ok: false, error: 'Invalid email payload.' });
+    }
     const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return jsonOut({ ok: false, error: 'Invalid email payload.' });
+    }
     const props = PropertiesService.getScriptProperties();
     const expectedSecret = props.getProperty('KCREATION_SECRET') || '';
 
-    if (!expectedSecret || data.secret !== expectedSecret) {
+    if (!constantTimeEqual(data.secret, expectedSecret)) {
       return jsonOut({ ok: false, error: 'Unauthorized request.' });
     }
 
@@ -21,14 +40,14 @@ function doPost(e) {
     const subject = String(data.subject || '').trim();
     const htmlBody = String(data.html || '').trim();
     const textBody = String(data.text || '').trim() || 'Please view this email in an HTML-capable mail client.';
-    const senderName = String(data.senderName || 'Kian Carlos Mata (KCreation)').trim();
-    const replyTo = String(data.replyTo || 'kianmata1301@gmail.com').trim();
+    const senderName = (props.getProperty('KCREATION_SENDER_NAME') || 'Kian Carlos Mata (KCreation)').trim();
+    const replyTo = (props.getProperty('KCREATION_REPLY_TO') || 'kianmata1301@gmail.com').trim();
 
-    if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    if (to.length > 160 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(to)) {
       return jsonOut({ ok: false, error: 'Invalid recipient email address.' });
     }
-    if (!subject || !htmlBody) {
-      return jsonOut({ ok: false, error: 'Subject and HTML body are required.' });
+    if (!subject || subject.length > 200 || /[\r\n]/.test(subject) || !htmlBody || htmlBody.length > 50000 || textBody.length > 20000) {
+      return jsonOut({ ok: false, error: 'Invalid email payload.' });
     }
 
     GmailApp.sendEmail(to, subject, textBody, {
@@ -47,9 +66,10 @@ function doPost(e) {
       remainingDailyQuota: remainingDailyQuota,
     });
   } catch (err) {
+    console.error(err);
     return jsonOut({
       ok: false,
-      error: err && err.message ? err.message : String(err),
+      error: 'Failed to send email.',
     });
   }
 }

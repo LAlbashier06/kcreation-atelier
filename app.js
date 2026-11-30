@@ -553,6 +553,59 @@ document.querySelectorAll('.guest-stepper .stepper-btn').forEach(btn=>{
 $('#makeup-guests')?.addEventListener('input',updateMakeupSummary);
 
 let rentalSlider,makeupSlider;
+const turnstileSitekey=document.querySelector('meta[name="turnstile-sitekey"]')?.content.trim();
+const turnstileWidgets=new WeakMap();
+let turnstileScript;
+
+function loadTurnstile(){
+  if(!turnstileScript){
+    turnstileScript=new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async=true;
+      const fail=()=>{
+        clearTimeout(timeout);
+        script.remove();
+        turnstileScript=undefined;
+        reject(new Error('Security verification could not load. Please try again.'));
+      };
+      const timeout=setTimeout(fail,10_000);
+      script.onerror=fail;
+      script.onload=()=>{
+        if(!window.turnstile?.render){fail();return}
+        clearTimeout(timeout);
+        resolve(window.turnstile);
+      };
+      document.head.append(script);
+    });
+  }
+  return turnstileScript;
+}
+
+async function bookingWidget(form){
+  const api=await loadTurnstile();
+  if(!form.closest('dialog').open)return;
+  if(!turnstileWidgets.has(form)){
+    const host=form.querySelector('[data-turnstile-action]');
+    const id=api.render(host,{
+      sitekey:turnstileSitekey,
+      action:host.dataset.turnstileAction,
+      appearance:'interaction-only',
+      size:host.clientWidth<300?'compact':'normal',
+      'response-field':false,
+    });
+    turnstileWidgets.set(form,{api,id});
+  }
+  return turnstileWidgets.get(form);
+}
+
+function prepareBookingWidget(form){
+  if(!turnstileSitekey)return;
+  const widget=turnstileWidgets.get(form);
+  if(widget)widget.api.reset(widget.id);
+  else bookingWidget(form).catch(()=>{});
+}
+
 function openBooking(item){
   selected=item;
   selectedAccessories.clear();
@@ -573,6 +626,7 @@ function openBooking(item){
   rentalSlider?.reset();
   const rentDlg=$('#rent');
   rentDlg.showModal();
+  prepareBookingWidget(f);
   rentDlg.scrollTop=0;
   requestAnimationFrame(()=>rentalSlider?.reset());
 }
@@ -589,6 +643,7 @@ function openMakeupBooking(){
   makeupSlider?.reset();
   const makeupDlg=$('#makeup-dialog');
   makeupDlg.showModal();
+  prepareBookingWidget(f);
   makeupDlg.scrollTop=0;
   requestAnimationFrame(()=>makeupSlider?.reset());
 }
@@ -628,8 +683,25 @@ $('.lookbook-grid').addEventListener('click',event=>{
 });
 
 async function postForm(form,endpoint,status,extra,onSuccess){
+  let widget,token;
+  if(turnstileSitekey){
+    try{
+      widget=await bookingWidget(form);
+      if(!widget)return false;
+      token=widget.api.getResponse(widget.id);
+    }catch{
+      $(status).textContent='Security verification could not load. Please try again.';
+      return false;
+    }
+    if(!token){
+      $(status).textContent='Wait for the security check to finish, then submit again.';
+      return false;
+    }
+  }
   try{
-    const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...Object.fromEntries(new FormData(form)),...extra()})});
+    const payload={...Object.fromEntries(new FormData(form)),...extra()};
+    if(token)payload['cf-turnstile-response']=token;
+    const res=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const data=await res.json();
     $(status).textContent=data.message;
     if(!res.ok)return false;
@@ -638,6 +710,8 @@ async function postForm(form,endpoint,status,extra,onSuccess){
   }catch{
     $(status).textContent='Could not save the request. Please try again.';
     return false;
+  }finally{
+    if(widget)widget.api.reset(widget.id);
   }
 }
 function showRefReceipt(prefix,ref,contactVal){

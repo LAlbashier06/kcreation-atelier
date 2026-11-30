@@ -853,7 +853,11 @@ function renderWardrobe() {
 // === VIEW 4: ARCHIVE & LEDGER + CSV EXPORT ===
 function exportArchiveCsv(rows) {
   const cols = ['Kind', 'ID', 'Status', 'Piece / Guests', 'Size', 'Included Accessories', 'Customer', 'Contact', 'Source', 'Start', 'End', 'Event', 'Rental Price', 'Down Payment', 'Security Deposit', 'Notes'];
-  const csvEsc = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const csvEsc = v => {
+    let s = String(v ?? '');
+    if (/^[\t\r\n ]*[=+\-@]/.test(s) || /^[\t\r]/.test(s)) s = "'" + s;
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
   const lines = [cols.map(csvEsc).join(',')];
   for (const r of rows) {
     const st = { 0: 'Pending', 1: 'Confirmed', 2: 'Returned', '-1': 'Cancelled', '-2': 'Declined' }[r.confirmed] || String(r.confirmed);

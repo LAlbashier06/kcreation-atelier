@@ -1,6 +1,8 @@
 # KCreation Customer Email Integration (Google Apps Script, $0)
 
-This folder holds the Google Apps Script Web App (`Code.gs`) that sends clean transactional booking updates via `GmailApp` (with Kian's `replyTo`) directly from Kian's Gmail (`kianmata1301@gmail.com`) Sent folder at **$0 cost** (up to 100 emails/day free Gmail quota), without buying a custom domain.
+The Apps Script web app sends customer booking updates through `GmailApp` using Kian's Google account. Google lists a daily quota of 100 email recipients for consumer accounts, measured per user. [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
+
+Cloudflare Workers Free email can send to a studio inbox verified in the Cloudflare account. Keep Apps Script for updates to customer-entered addresses. Studio alerts currently use Resend. [Cloudflare Email Service](https://developers.cloudflare.com/email-service/)
 
 ## 5-Step One-Time Setup (Kian's Google Account)
 

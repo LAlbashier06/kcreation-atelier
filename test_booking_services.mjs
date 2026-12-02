@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
 const workerSource = await readFile(new URL('./src/worker.js', import.meta.url), 'utf8');
-const { verifyTurnstile, sendAppsScriptEmail } = await import(
-  `data:text/javascript;base64,${Buffer.from(`${workerSource}\nexport { verifyTurnstile, sendAppsScriptEmail };`).toString('base64')}`
+const { verifyTurnstile, sendAppsScriptEmail, buildCustomerEmail } = await import(
+  `data:text/javascript;base64,${Buffer.from(`${workerSource}\nexport { verifyTurnstile, sendAppsScriptEmail, buildCustomerEmail };`).toString('base64')}`
 );
 
 test('Turnstile requires the matching action and an allowed hostname', async (t) => {
@@ -66,4 +66,26 @@ test('Apps Script must positively acknowledge an email send', async (t) => {
   assert.equal((await sendAppsScriptEmail(env, email)).ok, false);
   body = '{"ok":true}';
   assert.equal((await sendAppsScriptEmail(env, email)).ok, true);
+});
+
+test('Customer makeup emails format times in 12-hour PHT', () => {
+  const catalog = new Map();
+  const origin = 'https://kcreation.kcreation-atelier.workers.dev';
+  const received = buildCustomerEmail(catalog, origin, 'makeup', 3, {
+    name: 'Luis',
+    guests: 1,
+    slot: '2026-12-05T14:30',
+  }, 'received');
+  assert.match(received.html, /2026-12-05 at 2:30 PM/);
+  assert.match(received.text, /2026-12-05 at 2:30 PM/);
+  assert.doesNotMatch(received.html, /14:30/);
+
+  const confirmed = buildCustomerEmail(catalog, origin, 'makeup', 4, {
+    name: 'Luis',
+    guests: 2,
+    slot: '2026-12-05T00:15',
+    until: '2026-12-05T12:00',
+  }, 'confirmed');
+  assert.match(confirmed.html, /2026-12-05 at 12:15 AM until 12:00 PM/);
+  assert.match(confirmed.text, /2026-12-05 at 12:15 AM until 12:00 PM/);
 });

@@ -669,6 +669,28 @@ async function sendResendEmail(env, { subject, html }) {
   return { ok: res.ok, status: res.status, to, detail: detail.slice(0, 260) };
 }
 
+function formatTime12h(hhmm) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || '').trim());
+  if (!m) return String(hhmm || '');
+  const h24 = Number(m[1]);
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  return `${h12}:${m[2]} ${suffix}`;
+}
+
+function formatMakeupSchedulePht(slot, until) {
+  const s = String(slot || '');
+  const [datePart, timePart] = s.split('T');
+  const startText = timePart ? `${datePart} at ${formatTime12h(timePart)}` : s;
+  if (!until) return `Requested time (PHT): ${startText}`;
+  const u = String(until);
+  const [uDate, uTime] = u.split('T');
+  const endText = uTime
+    ? (uDate && uDate !== datePart ? `${uDate} at ${formatTime12h(uTime)}` : formatTime12h(uTime))
+    : u;
+  return `Requested time (PHT): ${startText} until ${endText}`;
+}
+
 async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
   const deskUrl = `${origin}/owner`;
   const isRental = kind === 'rental';
@@ -679,7 +701,7 @@ async function sendNotificationEmail(env, catalog, origin, kind, id, row) {
 
   const scheduleLine = isRental
     ? `Pickup: ${row.start} | Return: ${row.end}${row.event ? ` | Event: ${row.event}` : ''}`
-    : `Requested time (PHT): ${row.slot.replace('T', ' at ')}`;
+    : formatMakeupSchedulePht(row.slot);
 
   const accNames = isRental && Array.isArray(row.accessoriesList) && row.accessoriesList.length
     ? row.accessoriesList.map(accId => catalog.get(accId)?.[1] ?? accId)
@@ -772,7 +794,7 @@ function buildCustomerEmail(catalog, origin, kind, id, row, eventType) {
 
   const scheduleLine = isRental
     ? `Pickup: ${row.start} | Return: ${row.end}${row.event ? ` | Event: ${row.event}` : ''}`
-    : `Requested time (PHT): ${String(row.slot || '').replace('T', ' at ')}${row.until ? ` until ${String(row.until).slice(11)}` : ''}`;
+    : formatMakeupSchedulePht(row.slot, row.until);
 
   const rentalReminderText = isRental && (eventType === 'received' || eventType === 'confirmed')
     ? 'Rental reminder: A ₱500 down payment reserves your booking, plus a separate ₱1,000 refundable security deposit returned once items are brought back within 3 calendar days after your event.'

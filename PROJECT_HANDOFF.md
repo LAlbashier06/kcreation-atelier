@@ -6,7 +6,22 @@ Use KCreation as the public brand. The site covers Fashion & Rentals and Makeup.
 - Legacy standalone prototypes (`prototype/` and `prototype-v2/`) have been archived under `_archive/` and are no longer used.
 - Fashion categories include Statement & Creative Wear, Formal Wear, Suits, Modern Barong, and Simple & Classic Barong. Use the available makeup photos. Video work was previously deferred due to footage quality.
 
-## Current handoff (2026-12-01)
+## Current handoff (2026-12-02)
+
+- **Production deployment live (`d8d38d3` on `main`, `https://kcreation.kcreation-atelier.workers.dev/`):**
+  - Merged `codex/turnstile-handoff` into `main` with public Turnstile sitekey `0x4AAAAAAGcLU2gmn_qj6Oap` in `index.html` and pushed to `origin/main`.
+  - Updated Google Apps Script (`KCreation Customer Emails` -> `Code.gs`), ran `authorizeGmail` cleanly, and deployed as a new version of the existing Web app.
+  - Added and deployed `TURNSTILE_SECRET_KEY` as an encrypted Production secret on Cloudflare Worker `kcreation`.
+  - **Verified live (2026-12-02):**
+    - Local regression suites passed before merge: `node --check` on `src/worker.js`, `app.js`, `model.js`, `owner.js`; `3/3` Node booking-service tests (`node --test test_booking_services.mjs`); `17/17` Python tests (`python -B -m unittest discover -s . -v`).
+    - Live `/` and `/owner` returned HTTP `200` with `Content-Security-Policy`, `X-Frame-Options: DENY`, and `X-Content-Type-Options: nosniff`, and `index.html` contains `0x4AAAAAAGcLU2gmn_qj6Oap`.
+    - Static asset isolation verified: `/src/worker.js`, `/apps-script/Code.gs`, `/wrangler.jsonc`, and `/schema.sql` all return `404`.
+    - Live Turnstile and security guards verified without creating bookings: missing token on `/request` returns `403` (`Please complete the verification check and try again.`), invalid token on `/appointment` returns `403` (`Security verification failed. Please try again.` via live Cloudflare `siteverify`), oversized payload (>8 KiB) returns `413`, and `/status` domain-only lookup returns `404`.
+- **Remaining quick manual check for Kian / user:**
+  - Delete earlier pre-secret test record `KC-R6` (`Bot Test`, `2027-01-10` to `2027-01-12`) in Studio Desk (`/owner`).
+  - Run one real end-to-end rental and makeup test submission from the browser with your email to confirm receipt, Gmail customer email delivery, Resend studio alert, and `/status` lookup, then delete the test records in Studio Desk.
+
+## Previous handoff (2026-12-01)
 
 - **Customer email.** Keep Google Apps Script `GmailApp` for rental and makeup updates sent to customer-entered addresses. Workers Free email sends only to destinations verified in the Cloudflare account, so it fits studio alerts. The Worker currently uses Resend for studio alerts. [Cloudflare Email Service](https://developers.cloudflare.com/email-service/)
 - **Email fixes.** The Worker now requires `{ "ok": true }` from Apps Script before recording a successful send. `Code.gs` checks the request size before parsing and validates a single recipient. Update the existing Apps Script deployment to a new version using [the Apps Script README](apps-script/README.md). Keep the existing deployment URL and matching shared secret.
